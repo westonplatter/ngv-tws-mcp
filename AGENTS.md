@@ -38,15 +38,15 @@ writing code and the [server spec](docs/specs/ngv-tws-mcp-server-spec.md) for sc
 
 ## Quick commands
 
-| Purpose                  | Command                                              |
-| ------------------------ | ---------------------------------------------------- |
-| Install                  | `uv sync`                                            |
-| Tests                    | `uv run pytest` (or `task test -- -k greeks -v`)     |
-| Lint / format check      | `task lint`                                          |
-| Apply fixes and format   | `task fmt`                                           |
+| Purpose                  | Command                                               |
+| ------------------------ | ----------------------------------------------------- |
+| Install                  | `uv sync`                                             |
+| Tests                    | `uv run pytest` (or `task test -- -k greeks -v`)      |
+| Lint / format check      | `task lint`                                           |
+| Apply fixes and format   | `task fmt`                                            |
 | Import check (all / one) | `uv run python scripts/check.py [ngv_tws_mcp.greeks]` |
-| IBKR data scan (staged)  | `uv run python scripts/ibkr_sensitive_data_check.py` |
-| Run the server (stdio)   | `uv run ngv-tws-mcp`                                 |
+| IBKR data scan (staged)  | `uv run python scripts/ibkr_sensitive_data_check.py`  |
+| Run the server (stdio)   | `uv run ngv-tws-mcp`                                  |
 
 ## Layout
 
@@ -62,6 +62,23 @@ writing code and the [server spec](docs/specs/ngv-tws-mcp-server-spec.md) for sc
 | `docs/specs/`                   | Build brief, server spec, capability map                    |
 
 Only `__init__.py` exists so far; the modules land in the brief's build order.
+
+## Worktrees
+
+A new worktree starts with no `.venv` and none of the ignored local files.
+
+```bash
+git worktree add ../tws-mcp-<branch> -b <branch>
+cd ../tws-mcp-<branch>
+uv sync
+cp -f ../tws-mcp/.env ../tws-mcp/.envrc ../tws-mcp/.mcp.json . 2>/dev/null
+```
+
+- **`.mcp.json`** holds an absolute `--directory` path. Point it at the new
+  worktree, or the MCP server keeps running the main checkout's code.
+- **`TWS_CLIENT_ID`** must differ per worktree when more than one server
+  connects to paper TWS at once. TWS refuses a client id already in use (error 326).
+- **Remove** with `git worktree remove ../tws-mcp-<branch>`.
 
 ## Issues
 
