@@ -1,0 +1,349 @@
+<title>ngv-tws-mcp capability map</title>
+<meta name="claude:viewport-fit-sides" content="cover">
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=IBM+Plex+Mono:wght@400;500;600&family=IBM+Plex+Sans:wght@400;500;600;700&display=swap">
+<style>
+/* Layout: a left-to-right data path on top, then instrument lanes, a tool explorer with sample output, then Greeks and safety side by side. */
+:root{
+  --bg:#f5f6f8; --panel:#ffffff; --ink:#151a22; --muted:#5b6573; --line:#dde1e7;
+  --accent:#1f5fd1; --accent-soft:#e6eefc;
+  --fut:#1f5fd1; --fop:#7a3fc4; --opt:#0f8a6a; --stk:#b26a00;
+  --good:#1a8a4a; --crit:#c2362b; --code:#eef1f5;
+  --sans:"IBM Plex Sans",system-ui,-apple-system,"Segoe UI",sans-serif;
+  --mono:"IBM Plex Mono",ui-monospace,SFMono-Regular,Menlo,monospace;
+}
+@media (prefers-color-scheme: dark){:root:not([data-theme="light"]){
+  --bg:#0f1318; --panel:#171c23; --ink:#e7ebf0; --muted:#98a2b1; --line:#2a313b;
+  --accent:#6b9cff; --accent-soft:#1c2a44;
+  --fut:#6b9cff; --fop:#b48cf0; --opt:#3fc79f; --stk:#e0a040;
+  --good:#4cc47e; --crit:#f06a5e; --code:#1f252e; color-scheme:dark}}
+:root[data-theme="dark"]{
+  --bg:#0f1318; --panel:#171c23; --ink:#e7ebf0; --muted:#98a2b1; --line:#2a313b;
+  --accent:#6b9cff; --accent-soft:#1c2a44;
+  --fut:#6b9cff; --fop:#b48cf0; --opt:#3fc79f; --stk:#e0a040;
+  --good:#4cc47e; --crit:#f06a5e; --code:#1f252e; color-scheme:dark}
+*{box-sizing:border-box}
+body{background:var(--bg);color:var(--ink);font-family:var(--sans);font-size:15px;line-height:1.5;
+  padding-left:max(16px,env(safe-area-inset-left,0px));padding-right:max(16px,env(safe-area-inset-right,0px));padding-block:32px 56px}
+.wrap{max-width:1080px;margin:0 auto;display:flex;flex-direction:column;gap:40px}
+h1,h2,h3{margin:0;text-wrap:balance}
+h1{font-size:28px;font-weight:700;letter-spacing:-.01em}
+h2{font-size:19px;font-weight:600}
+h3{font-size:15px;font-weight:600}
+p{margin:0}
+.lead{color:var(--muted);max-width:68ch;margin-top:8px}
+.eyebrow{font-family:var(--mono);font-size:12px;letter-spacing:.08em;text-transform:uppercase;color:var(--muted)}
+code,.mono{font-family:var(--mono);font-size:.9em}
+section{display:flex;flex-direction:column;gap:16px}
+.sec-head p{color:var(--muted);margin-top:4px;max-width:70ch}
+
+/* data path */
+.path{display:grid;grid-template-columns:1fr auto 1.3fr auto 1fr auto 1fr;align-items:stretch;gap:0}
+.node{background:var(--panel);border:1px solid var(--line);border-radius:10px;padding:14px 16px;min-width:0}
+.node.main{border:2px solid var(--accent);background:var(--accent-soft)}
+.node .eyebrow{margin-bottom:4px}
+.node small{display:block;color:var(--muted);font-size:13px;margin-top:4px}
+.arrow{display:flex;flex-direction:column;align-items:center;justify-content:center;padding:0 8px;color:var(--muted);font-family:var(--mono);font-size:11.5px;text-align:center}
+.arrow svg{width:36px;height:12px;margin:4px 0}
+.mods{display:flex;flex-wrap:wrap;gap:4px;margin-top:8px}
+.mods span{font-family:var(--mono);font-size:11.5px;background:var(--panel);border:1px solid var(--line);border-radius:4px;padding:1px 6px}
+
+/* instruments */
+.inst{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:12px}
+.card{background:var(--panel);border:1px solid var(--line);border-radius:10px;padding:16px;display:flex;flex-direction:column;gap:8px;border-top:3px solid var(--c)}
+.tag{display:inline-block;font-family:var(--mono);font-size:11.5px;font-weight:600;color:var(--c);border:1px solid var(--c);border-radius:4px;padding:0 6px;width:max-content}
+.syms{display:flex;flex-wrap:wrap;gap:4px}
+.syms span{font-family:var(--mono);font-size:12.5px;background:var(--code);border-radius:4px;padding:1px 6px}
+.card dl{margin:0;display:grid;grid-template-columns:auto 1fr;gap:2px 10px;font-size:13px}
+.card dt{color:var(--muted)}
+.card dd{margin:0;font-family:var(--mono);font-size:12.5px}
+
+/* tool explorer */
+.explorer{display:grid;grid-template-columns:300px minmax(0,1fr);gap:16px;align-items:start}
+.tools{display:flex;flex-direction:column;gap:4px}
+.tools button{all:unset;cursor:pointer;display:grid;grid-template-columns:1fr auto;gap:2px 8px;padding:10px 12px;border-radius:8px;border:1px solid transparent}
+.tools button:hover{background:var(--panel);border-color:var(--line)}
+.tools button[aria-selected="true"]{background:var(--panel);border-color:var(--accent)}
+.tools button:focus-visible{outline:2px solid var(--accent);outline-offset:2px}
+.tools .tn{font-family:var(--mono);font-size:13.5px;font-weight:600}
+.tools .td{grid-column:1/-1;font-size:12.5px;color:var(--muted)}
+.dots{display:flex;gap:3px;align-items:center}
+.dots i{width:8px;height:8px;border-radius:50%;background:var(--c)}
+.detail{background:var(--panel);border:1px solid var(--line);border-radius:10px;padding:20px;display:flex;flex-direction:column;gap:14px;min-width:0}
+.ask{font-size:14px;color:var(--muted)}
+.ask b{color:var(--ink);font-weight:500}
+.inputs{display:flex;flex-wrap:wrap;gap:6px}
+.inputs span{font-family:var(--mono);font-size:12px;border:1px solid var(--line);border-radius:4px;padding:1px 6px;color:var(--muted)}
+.inputs span b{color:var(--ink);font-weight:500}
+.out{overflow-x:auto;border:1px solid var(--line);border-radius:8px}
+table{border-collapse:collapse;width:100%;font-size:13px;font-variant-numeric:tabular-nums}
+th,td{text-align:right;padding:7px 10px;border-bottom:1px solid var(--line);white-space:nowrap}
+th{font-weight:500;color:var(--muted);font-size:12px;background:var(--code)}
+th:first-child,td:first-child{text-align:left}
+td:first-child{font-family:var(--mono);font-size:12.5px}
+tr:last-child td{border-bottom:none}
+tr.total td{font-weight:600;background:var(--code)}
+.neg{color:var(--crit)} .pos{color:var(--good)}
+.note{font-size:12px;color:var(--muted)}
+.sample{font-family:var(--mono);font-size:11px;text-transform:uppercase;letter-spacing:.06em;color:var(--muted);border:1px dashed var(--line);border-radius:4px;padding:1px 6px;width:max-content}
+
+/* greeks + safety */
+.two{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr);gap:16px}
+.panel{background:var(--panel);border:1px solid var(--line);border-radius:10px;padding:20px;display:flex;flex-direction:column;gap:12px;min-width:0}
+.greeks{display:grid;grid-template-columns:auto 1fr;gap:8px 14px;font-size:13.5px}
+.greeks .g{font-family:var(--mono);font-weight:600;font-size:14px}
+.greeks span{color:var(--muted)}
+.locks{display:flex;flex-direction:column;gap:10px;margin:0;padding:0;list-style:none}
+.locks li{display:grid;grid-template-columns:28px 1fr;gap:10px;align-items:start;font-size:13.5px}
+.locks .n{width:24px;height:24px;border-radius:50%;border:1.5px solid var(--good);color:var(--good);display:flex;align-items:center;justify-content:center;font-family:var(--mono);font-size:12px;font-weight:600}
+.locks b{font-weight:600}
+.locks span{color:var(--muted)}
+.nope{display:flex;flex-wrap:wrap;gap:6px}
+.nope span{font-family:var(--mono);font-size:12px;color:var(--crit);border:1px solid var(--crit);border-radius:4px;padding:0 6px;text-decoration:line-through}
+
+/* tool index */
+.idx th,.idx td{text-align:left;white-space:normal;vertical-align:top}
+.idx td:first-child,.idx td.ours{font-family:var(--mono);font-size:12.5px;white-space:nowrap}
+.idx td.desc{min-width:220px;font-size:13px}
+.idx td.cmt{min-width:200px;font-size:12.5px;color:var(--muted)}
+.idx td.chk{text-align:center;width:72px}
+.idx th.chk{text-align:center}
+.idx input[type=checkbox]{width:17px;height:17px;accent-color:var(--accent);cursor:pointer}
+.idx .diff{color:var(--crit);font-weight:600}
+.idx .none{color:var(--muted)}
+.idx tr.off td:not(.chk):not(:first-child){opacity:.55}
+.idx .newtag{font-family:var(--mono);font-size:10.5px;color:var(--accent);border:1px solid var(--accent);border-radius:4px;padding:0 4px;margin-left:6px}
+.idx-bar{display:flex;flex-wrap:wrap;gap:8px 20px;align-items:center;font-size:13px;color:var(--muted)}
+.idx-bar b{color:var(--ink);font-variant-numeric:tabular-nums}
+.idx-bar .key-red{color:var(--crit);font-weight:600}
+/* comparison */
+.cmp th:nth-child(n+2),.cmp td:nth-child(n+2){text-align:left;white-space:normal;min-width:180px}
+.cmp td:first-child{font-family:var(--sans);font-size:13px;font-weight:500;white-space:normal;min-width:140px}
+.cmp td{vertical-align:top}
+.cmp .grp td{background:var(--code);font-family:var(--mono);font-size:11.5px;letter-spacing:.06em;text-transform:uppercase;color:var(--muted);font-weight:500}
+.y,.n,.p{display:inline-block;font-family:var(--mono);font-size:11px;font-weight:600;border-radius:4px;padding:0 5px;margin-right:6px}
+.y{color:var(--good);border:1px solid var(--good)}
+.n{color:var(--muted);border:1px solid var(--line)}
+.p{color:var(--stk);border:1px solid var(--stk)}
+.cmp code{font-size:11.5px;background:var(--code);border-radius:3px;padding:0 4px}
+.verdict{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:12px}
+.verdict .panel{gap:8px}
+.verdict ul{margin:0;padding-left:18px;font-size:13.5px;display:flex;flex-direction:column;gap:4px}
+@media (max-width:860px){.verdict{grid-template-columns:1fr}}
+@media (max-width:860px){
+  .path{grid-template-columns:1fr}
+  .arrow{flex-direction:row;gap:8px;padding:6px 0}
+  .arrow svg{transform:rotate(90deg);width:20px}
+  .inst{grid-template-columns:repeat(2,minmax(0,1fr))}
+  .explorer{grid-template-columns:1fr}
+  .two{grid-template-columns:1fr}
+}
+@media (max-width:480px){.inst{grid-template-columns:1fr}}
+@media (prefers-reduced-motion:reduce){*{transition:none!important}}
+</style>
+
+<div class="wrap">
+  <header>
+    <div class="eyebrow">Spec v1 · read-only · local to your Mac</div>
+    <h1>What Claude can see through TWS</h1>
+    <p class="lead">A small server on your Mac connects Claude to the TWS desktop app. It reads quotes, option chains, Greeks, positions and account risk for any future, futures option, stock or stock option. It cannot place, change or cancel an order.</p>
+  </header>
+
+  <section aria-labelledby="h-path">
+    <div class="sec-head"><h2 id="h-path">How the data flows</h2><p>Everything stays on your Mac. Claude talks to the server over stdio, the server talks to TWS over the local API socket, and TWS talks to IBKR as it already does.</p></div>
+    <div class="path">
+      <div class="node"><div class="eyebrow">You ask</div><h3>Claude</h3><small>Claude Code or Claude Desktop on the Mac</small></div>
+      <div class="arrow"><svg viewBox="0 0 36 12" aria-hidden="true"><path d="M0 6H32M27 1L33 6L27 11" fill="none" stroke="currentColor" stroke-width="1.5"/></svg>stdio</div>
+      <div class="node main"><div class="eyebrow">New, read-only</div><h3>ngv-tws-mcp server</h3><small>Python, ib_async, 10 tools</small>
+        <div class="mods"><span>contracts</span><span>marketdata</span><span>greeks</span><span>connection</span></div></div>
+      <div class="arrow"><svg viewBox="0 0 36 12" aria-hidden="true"><path d="M0 6H32M27 1L33 6L27 11" fill="none" stroke="currentColor" stroke-width="1.5"/></svg>127.0.0.1:7496</div>
+      <div class="node"><div class="eyebrow">Already running</div><h3>TWS desktop</h3><small>Logged in, Read-Only API on</small></div>
+      <div class="arrow"><svg viewBox="0 0 36 12" aria-hidden="true"><path d="M0 6H32M27 1L33 6L27 11" fill="none" stroke="currentColor" stroke-width="1.5"/></svg>as today</div>
+      <div class="node"><div class="eyebrow">Your account</div><h3>IBKR</h3><small>Market data subscriptions decide live or delayed</small></div>
+    </div>
+  </section>
+
+  <section aria-labelledby="h-inst">
+    <div class="sec-head"><h2 id="h-inst">Instruments it understands</h2><p>Type a symbol. Roots in the futures table resolve as futures with their exchange and multiplier; everything else resolves as a stock or ETF.</p></div>
+    <div class="inst">
+      <article class="card" style="--c:var(--fut)"><span class="tag">FUT</span><h3>Futures</h3>
+        <div class="syms"><span>ES</span><span>MES</span><span>NQ</span><span>MNQ</span><span>CL</span><span>MCL</span><span>GC</span><span>ZN</span><span>RTY</span><span>M2K</span></div>
+        <dl><dt>Exchange</dt><dd>CME · CBOT · NYMEX · COMEX</dd><dt>Months</dt><dd>front · 202603 · H6 · Mar26</dd><dt>Multiplier</dt><dd>from TWS (MES 5, CL 1000)</dd></dl></article>
+      <article class="card" style="--c:var(--fop)"><span class="tag">FOP</span><h3>Futures options</h3>
+        <div class="syms"><span>ES · E1A–E5D</span><span>MES</span><span>NQ · Q1A…</span><span>CL · LO</span><span>MCL</span></div>
+        <dl><dt>Chain</dt><dd>per future month</dd><dt>Series</dt><dd>quarterly · weekly · daily</dd><dt>Greeks</dt><dd>TWS model, Black-76 fallback</dd></dl></article>
+      <article class="card" style="--c:var(--opt)"><span class="tag">OPT</span><h3>Stock options</h3>
+        <div class="syms"><span>AAPL</span><span>MSFT</span><span>GOOGL</span><span>SPY</span><span>QQQ</span></div>
+        <dl><dt>Routing</dt><dd>SMART</dd><dt>Multiplier</dt><dd>100</dd><dt>Greeks</dt><dd>TWS model, Black-Scholes fallback</dd></dl></article>
+      <article class="card" style="--c:var(--stk)"><span class="tag">STK · IND</span><h3>Stocks and indexes</h3>
+        <div class="syms"><span>AAPL</span><span>MSFT</span><span>SPY</span><span>SPX</span><span>VIX</span></div>
+        <dl><dt>Use</dt><dd>quotes, bars, positions</dd><dt>Delta</dt><dd>1 per share</dd><dt>Index options</dt><dd>later</dd></dl></article>
+    </div>
+  </section>
+
+  <section aria-labelledby="h-idx">
+    <div class="sec-head"><h2 id="h-idx">Tool index: IBKR connector vs ours</h2><p>Every tool in the hosted IBKR connector, with what we plan for it on the right. A tick means it is in v1. Our tool column stays blank where we keep IBKR's name; a name appears there, in red, only where ours differs or is new.</p></div>
+    <div class="idx-bar"><span>In v1: <b id="idx-count"></b></span><span>IBKR tools covered: <b id="idx-ibkr"></b></span><span><span class="key-red">Red</span> = our name differs from IBKR's (blank = same name)</span><span>Ticks you change are saved in this browser only</span></div>
+    <div class="out"><table class="idx">
+      <thead><tr><th>IBKR connector tool</th><th class="chk">In v1</th><th>Our tool name, if different</th><th>What ours does</th><th>Comment</th></tr></thead>
+      <tbody id="idx-body"></tbody>
+    </table></div>
+  </section>
+
+  <section aria-labelledby="h-tools">
+    <div class="sec-head"><h2 id="h-tools">The ten tools</h2><p>Names follow the IBKR connector's where the two overlap, and the same <code>get_</code> style where they don't. Pick a tool to see what you could ask and the shape of what comes back. Numbers below are made-up examples, not your account.</p></div>
+    <div class="explorer">
+      <div class="tools" role="tablist" aria-label="Tools" id="tools"></div>
+      <div class="detail" role="tabpanel" id="detail" aria-live="polite"></div>
+    </div>
+  </section>
+
+  <section aria-labelledby="h-risk">
+    <div class="two">
+      <div class="panel">
+        <h2 id="h-risk">Greeks, per contract and per book</h2>
+        <p class="note">TWS model Greeks first. If TWS has none (delayed data, closed market), they are computed locally from the mid price and labelled as such.</p>
+        <div class="greeks">
+          <div class="g">Δ delta</div><span>underlying-equivalent contracts or shares, and dollar delta</span>
+          <div class="g">Γ gamma</div><span>change in position delta per 1-point move</span>
+          <div class="g">Θ theta</div><span>dollars per calendar day</span>
+          <div class="g">ν vega</div><span>dollars per 1 point of implied volatility</span>
+          <div class="g">IV</div><span>implied volatility per option, and IV history for the underlying</span>
+        </div>
+        <p class="note">Totals group by underlying root, so MES futures, MES quarterlies and MES weeklies add up together.</p>
+      </div>
+      <div class="panel">
+        <h2>Three locks keep it read-only</h2>
+        <ul class="locks">
+          <li><div class="n">1</div><div><b>TWS "Read-Only API" setting.</b> <span>TWS itself rejects orders from API clients.</span></div></li>
+          <li><div class="n">2</div><div><b>Read-only API session.</b> <span>The server connects with readonly on.</span></div></li>
+          <li><div class="n">3</div><div><b>Order methods removed in code.</b> <span>They raise an error, a test checks it, and no order tool exists.</span></div></li>
+        </ul>
+        <div class="nope"><span>place order</span><span>modify</span><span>cancel</span><span>what-if</span><span>exercise</span></div>
+      </div>
+    </div>
+  </section>
+
+  <section aria-labelledby="h-cmp">
+    <div class="sec-head"><h2 id="h-cmp">Compared with the hosted IBKR connector</h2><p>The IBKR connector in Claude is built by Interactive Brokers and runs on their servers. It is strongest on the account itself; ngv-tws-mcp is strongest on derivatives analytics. They overlap on quotes, positions and balances, and work well side by side.</p></div>
+    <div class="out"><table class="cmp">
+      <thead><tr><th>Capability</th><th>ngv-tws-mcp (planned)</th><th>IBKR connector (hosted)</th></tr></thead>
+      <tbody>
+        <tr class="grp"><td colspan="3">Setup</td></tr>
+        <tr><td>Where it runs</td><td>Your Mac, with TWS open and logged in</td><td>IBKR's servers; works from Claude on web, phone or desktop</td></tr>
+        <tr><td>Sign-in</td><td>None; uses the TWS session</td><td>OAuth through IBKR, one account per connection</td></tr>
+        <tr><td>Paper account</td><td><span class="y">yes</span>point it at port 7497</td><td><span class="n">no</span>reported as live accounts only</td></tr>
+        <tr><td>Can you change it</td><td><span class="y">yes</span>your code, add tools any time</td><td><span class="n">no</span>tool set fixed by IBKR</td></tr>
+        <tr class="grp"><td colspan="3">Account</td></tr>
+        <tr><td>Balances and margin</td><td><span class="y">yes</span><code>get_account_summary</code> <code>get_account_balances</code></td><td><span class="y">yes</span><code>get_account_summary</code> <code>get_account_balances</code></td></tr>
+        <tr><td>Positions and P&amp;L</td><td><span class="y">yes</span><code>get_account_positions</code>, with Greeks per position</td><td><span class="y">yes</span><code>get_account_positions</code>, Greeks not documented</td></tr>
+        <tr><td>Allocation breakdown</td><td><span class="p">partly</span>risk grouped by underlying</td><td><span class="y">yes</span><code>get_portfolio_allocation</code></td></tr>
+        <tr><td>Open orders and fills</td><td><span class="n">no</span>not in v1</td><td><span class="y">yes</span><code>get_orders</code> <code>get_trades</code></td></tr>
+        <tr><td>Order tickets</td><td><span class="n">no</span>locked read-only</td><td><span class="p">drafts</span>Claude drafts an instruction; you approve it in TWS or IBKR apps before it is sent</td></tr>
+        <tr class="grp"><td colspan="3">Market data</td></tr>
+        <tr><td>Contract lookup</td><td><span class="y">yes</span><code>search_contracts</code>, auto-resolves roots and months</td><td><span class="y">yes</span><code>search_contracts</code></td></tr>
+        <tr><td>Quotes</td><td><span class="y">yes</span><code>get_price_snapshot</code>, labelled live or delayed</td><td><span class="y">yes</span><code>get_price_snapshot</code></td></tr>
+        <tr><td>Historical bars</td><td><span class="y">yes</span><code>get_price_history</code>, including IV history</td><td><span class="y">yes</span><code>get_price_history</code></td></tr>
+        <tr class="grp"><td colspan="3">Options and risk</td></tr>
+        <tr><td>Option chains</td><td><span class="y">yes</span><code>get_option_chain</code>, futures and stock options by series</td><td><span class="n">not listed</span>no chain tool</td></tr>
+        <tr><td>Option quotes with Greeks</td><td><span class="y">yes</span><code>get_option_quotes</code>, IV and Greeks per strike</td><td><span class="n">not listed</span>IBKR examples mention IV only</td></tr>
+        <tr><td>Net Greeks for the book</td><td><span class="y">yes</span><code>get_portfolio_risk</code>, in contracts and dollars</td><td><span class="n">no</span></td></tr>
+        <tr><td>Greeks when data is delayed</td><td><span class="y">yes</span>computed locally, Black-76 or Black-Scholes</td><td><span class="n">no</span></td></tr>
+      </tbody>
+    </table></div>
+    <div class="verdict">
+      <div class="panel"><h3>Use the IBKR connector for</h3><ul><li>Balances, allocation, open orders and fills</li><li>Drafting a trade ticket to approve in TWS</li><li>Checking the account from your phone or the web</li></ul></div>
+      <div class="panel"><h3>Use ngv-tws-mcp for</h3><ul><li>Futures and stock option chains and strikes</li><li>Greeks per contract and net risk across the book</li><li>Paper-account testing and tools you shape yourself</li></ul></div>
+    </div>
+    <p class="note">IBKR connector tool names are from its <a href="https://claude.com/marketplace/connectors/interactive-brokers">Claude marketplace listing</a> and IBKR's <a href="https://www.interactivebrokers.com/en/general/about/mediaRelations/7-28-26.php">July 28, 2026 announcement</a>. IBKR doesn't publish its tool inputs, so anything marked "not listed" means it isn't documented, not that it has been tested and found missing. The paper-account limit comes from a third-party write-up.</p>
+  </section>
+</div>
+
+<script>
+const C={fut:'var(--fut)',fop:'var(--fop)',opt:'var(--opt)',stk:'var(--stk)'};
+const T=[
+ {n:'get_connection_status',d:'Is TWS reachable, which account, live or delayed data',k:['fut','fop','opt','stk'],
+  ask:'Are you connected to TWS?',in:[],
+  cols:['Field','Value'],rows:[['host','127.0.0.1:7496'],['connected','yes'],['accounts','U•••••42'],['market data','live where subscribed, else delayed'],['client id','17']]},
+ {n:'get_account_summary',d:'Net liq, margin, excess liquidity, P&L',k:['stk'],
+  ask:'How much margin am I using?',in:['account'],
+  cols:['Field','USD'],rows:[['NetLiquidation','182,450'],['InitMarginReq','41,300'],['MaintMarginReq','33,040'],['ExcessLiquidity','149,410'],['UnrealizedPnL','+2,315'],['RealizedPnL','-480']]},
+ {n:'get_account_balances',d:'Cash by currency, settled cash, accrued interest',k:['stk'],
+  ask:'How much cash do I have?',in:['account'],
+  cols:['Currency','Cash','Settled cash','Accrued interest'],rows:[['USD','95,820','95,820','+212'],['EUR','1,140','1,140','0']]},
+ {n:'search_contracts',d:'Find a contract; every listed month for a futures root',k:['fut','opt','stk'],
+  ask:'What CL months are listed?',in:['symbol=CL','sec_type','exchange'],
+  cols:['Local symbol','Month','Last trade','Mult'],rows:[['CLF7','202701','20261217','1000'],['CLG7','202702','20270120','1000'],['CLH7','202703','20270219','1000'],['CLJ7','202704','20270320','1000']]},
+ {n:'get_price_snapshot',d:'Bid, ask, last, change for a future, stock or index',k:['fut','stk'],
+  ask:'Where is MES March trading?',in:['symbol=MES','month=H7','sec_type'],
+  cols:['Contract','Bid','Ask','Last','Chg','Data'],rows:[['MESH7','6,102.25','6,102.50','6,102.50','+14.75','live']]},
+ {n:'get_option_chain',d:'Expirations by series, strikes around the money',k:['fop','opt'],
+  ask:'Show the ES option expirations for the March future',in:['symbol=ES','month=H7','trading_class','max_expiries','strikes_around_atm'],
+  cols:['Class','Expiry','DTE','Strikes near 6,100'],rows:[['E1A','20261207','5','6,050 … 6,150 by 5'],['EW2','20261211','9','6,050 … 6,150 by 5'],['ES','20261218','16','6,000 … 6,200 by 25'],['ES','20270319','107','6,000 … 6,200 by 25']]},
+ {n:'get_option_quotes',d:'Prices, IV and Greeks for chosen strikes',k:['fop','opt'],
+  ask:'Quote the AAPL Jan 230/240 calls with Greeks',in:['symbol=AAPL','expiry=20270115','strikes=[230,240]','right=C','month','trading_class'],
+  cols:['Contract','Bid','Ask','IV','Δ','Γ','Θ/day','ν'],rows:[['AAPL 230C','9.10','9.30','27.4%','0.55','0.021','-0.09','0.31'],['AAPL 240C','4.65','4.80','26.1%','0.36','0.020','-0.08','0.29']]},
+ {n:'get_account_positions',d:'Every position with P&L and Greeks',k:['fut','fop','opt','stk'],
+  ask:'Show my positions with Greeks',in:['symbol'],
+  cols:['Position','Qty','Mkt value','Unreal P&L','Δ pos','Θ $/day'],rows:[['MESH7 future','2','61,025','+640','+2.00','0'],['MES 6000P Dec 18','-3','-1,860','+525','+0.36','+96'],['AAPL 230C Jan 15','3','2,760','+210','+165 sh','-27'],['AAPL stock','100','23,410','+940','+100 sh','0']]},
+ {n:'get_portfolio_risk',d:'Net Greeks per underlying and in total',k:['fut','fop','opt','stk'],
+  ask:'What is my net delta and theta by underlying?',in:[],
+  cols:['Underlying','Net Δ','$ Δ','Γ','Θ $/day','ν $/vol pt'],rows:[['MES','+2.36 MES','+72,010','-0.05','+96','-210'],['AAPL','+265 sh','+62,040','+6.3','-27','+87'],['Total','','+134,050','','+69','-123']],total:true},
+ {n:'get_price_history',d:'OHLCV bars or IV history',k:['fut','stk'],
+  ask:'Daily NQ bars for the last month',in:['symbol=NQ','month','duration=1 M','bar_size=1 day','what=TRADES|MIDPOINT|OPTION_IMPLIED_VOLATILITY'],
+  cols:['Date','Open','High','Low','Close','Volume'],rows:[['2026-11-27','21,410','21,560','21,350','21,520','412,300'],['2026-11-30','21,520','21,640','21,470','21,600','388,900'],['2026-12-01','21,600','21,710','21,480','21,505','455,100']]},
+];
+const tools=document.getElementById('tools'),detail=document.getElementById('detail');
+function cls(v){return /^[+]/.test(v)&&/\d/.test(v)?'pos':(/^-\d|^-[\d,]/.test(v)?'neg':'')}
+function show(i){
+  const t=T[i];
+  tools.querySelectorAll('button').forEach((b,j)=>b.setAttribute('aria-selected',j===i));
+  const head='<tr>'+t.cols.map(c=>`<th>${c}</th>`).join('')+'</tr>';
+  const body=t.rows.map((r,ri)=>`<tr class="${t.total&&ri===t.rows.length-1?'total':''}">`+r.map((v,ci)=>`<td class="${ci?cls(v):''}">${v}</td>`).join('')+'</tr>').join('');
+  detail.innerHTML=`<div><div class="tn mono" style="font-weight:600;font-size:15px">${t.n}</div><p class="ask">You could ask: <b>“${t.ask}”</b></p></div>
+   ${t.in.length?`<div class="inputs">${t.in.map(x=>{const [k,v]=x.split('=');return `<span>${k}${v?`=<b>${v}</b>`:''}</span>`}).join('')}</div>`:''}
+   <div class="sample">Example output</div>
+   <div class="out"><table><thead>${head}</thead><tbody>${body}</tbody></table></div>`;
+}
+T.forEach((t,i)=>{
+  const b=document.createElement('button');b.type='button';b.id='tool-'+t.n;b.setAttribute('role','tab');
+  b.innerHTML=`<span class="tn">${t.n}</span><span class="dots">${t.k.map(k=>`<i style="--c:${C[k]}" title="${k.toUpperCase()}"></i>`).join('')}</span><span class="td">${t.d}</span>`;
+  b.addEventListener('click',()=>show(i));
+  b.addEventListener('keydown',e=>{if(e.key==='ArrowDown'||e.key==='ArrowUp'){e.preventDefault();const n=(i+(e.key==='ArrowDown'?1:-1)+T.length)%T.length;show(n);tools.children[n].focus();}});
+  tools.appendChild(b);
+});
+show(7);
+
+const IDX=[
+ {i:'get_account_balances',o:'get_account_balances',on:1,d:'Cash by currency, settled cash, accrued interest',c:''},
+ {i:'get_account_positions',o:'get_account_positions',on:1,d:'Positions with P&L, plus Greeks per contract and per position',c:'Adds Greeks.'},
+ {i:'get_account_summary',o:'get_account_summary',on:1,d:'Net liquidation, margin, excess liquidity, buying power, P&L',c:''},
+ {i:'get_order_instructions',o:'',on:0,d:'',c:'Skipped. It drafts orders, and this server is read-only.'},
+ {i:'get_orders',o:'get_orders',on:0,d:'Open orders, view only',c:'Not in v1. Reading orders places nothing, so it can be added later.'},
+ {i:'get_portfolio_allocation',o:'get_portfolio_allocation',on:0,d:'Exposure by asset class and underlying',c:'Not in v1. get_portfolio_risk already groups by underlying.'},
+ {i:'get_price_history',o:'get_price_history',on:1,d:'OHLCV bars, or IV history for the underlying',c:'Adds IV history.'},
+ {i:'get_price_snapshot',o:'get_price_snapshot',on:1,d:'Bid, ask, last, change, labelled live or delayed',c:''},
+ {i:'get_trades',o:'get_trades',on:0,d:'Fills and executions, view only',c:'Not in v1. Read-only, so it can be added later.'},
+ {i:'search_contracts',o:'search_contracts',on:1,d:'Find contracts; every listed month for a futures root',c:'Adds futures month listing.'},
+ {i:'',o:'get_connection_status',on:1,d:'Is TWS reachable, which account, live or delayed data',c:'New. No IBKR equivalent.'},
+ {i:'',o:'get_option_chain',on:1,d:'Expirations by series, strikes around the money, for futures and stock options',c:'New. No IBKR equivalent.'},
+ {i:'',o:'get_option_quotes',on:1,d:'Prices, IV, delta, gamma, theta, vega for chosen strikes',c:'New. No IBKR equivalent.'},
+ {i:'',o:'get_portfolio_risk',on:1,d:'Net Greeks per underlying and in total, in contracts and dollars',c:'New. No IBKR equivalent.'},
+];
+const KEY='tws-mcp-idx-v1';let saved={};try{saved=JSON.parse(localStorage.getItem(KEY)||'{}')}catch(e){}
+const ib=document.getElementById('idx-body');
+function esc(s){return s.replace(/&/g,'&amp;').replace(/</g,'&lt;')}
+function idxCount(){let n=0,k=0;IDX.forEach((r,j)=>{const on=document.getElementById('idx-'+j).checked;if(on){n++;if(r.i)k++;}document.getElementById('idx-row-'+j).classList.toggle('off',!on)});document.getElementById('idx-count').textContent=n+' tools';document.getElementById('idx-ibkr').textContent=k+' of '+IDX.filter(r=>r.i).length;}
+IDX.forEach((r,j)=>{
+  const on=(r.o in saved)?saved[r.o]:!!r.on;
+  const same=r.i&&r.o===r.i;
+  const tr=document.createElement('tr');tr.id='idx-row-'+j;
+  tr.innerHTML=`<td>${r.i?esc(r.i):'<span class="none">none</span>'}</td>`+
+   `<td class="chk">${r.o?`<input type="checkbox" id="idx-${j}" aria-label="Implement ${esc(r.o||r.i)}" ${on?'checked':''}>`:`<input type="checkbox" id="idx-${j}" disabled aria-label="Not planned">`}</td>`+
+   `<td class="ours">${same?'':(r.o?`<span class="diff">${esc(r.o)}</span>${r.i?'':'<span class="newtag">new</span>'}`:'<span class="none">not planned</span>')}</td>`+
+   `<td class="desc">${esc(r.d)}</td><td class="cmt">${esc(r.c)}</td>`;
+  ib.appendChild(tr);
+  const cb=document.getElementById('idx-'+j);
+  cb.addEventListener('change',()=>{saved[r.o]=cb.checked;try{localStorage.setItem(KEY,JSON.stringify(saved))}catch(e){}idxCount();});
+});
+idxCount();
+</script>
