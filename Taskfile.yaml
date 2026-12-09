@@ -1,0 +1,39 @@
+version: "3"
+
+tasks:
+  list:
+    desc: List all available tasks
+    aliases: [l]
+    cmd: task --list-all
+
+  setup:
+    desc: Install dependencies, including the dev group
+    cmd: uv sync
+
+  test:
+    desc: Run the python test suite (no TWS needed)
+    cmd: uv run pytest {{.CLI_ARGS}}
+
+  lint:
+    desc: Ruff lint and format check
+    cmds:
+      - uv run ruff check src tests scripts
+      - uv run ruff format --check src tests scripts
+
+  fmt:
+    desc: Apply Ruff fixes and formatting
+    cmds:
+      - uv run ruff check --fix src tests scripts
+      - uv run ruff format src tests scripts
+
+  check:
+    desc: Import every module in the package (or the ones named after --)
+    cmd: uv run python scripts/check.py {{.CLI_ARGS}}
+
+  scan:
+    desc: Scan staged changes for real IBKR identifiers
+    cmd: uv run python scripts/ibkr_sensitive_data_check.py {{.CLI_ARGS}}
+
+  serve:
+    desc: Start the MCP server on stdio
+    cmd: uv run ngv-tws-mcp

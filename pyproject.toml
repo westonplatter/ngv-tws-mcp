@@ -1,0 +1,69 @@
+[project]
+name = "ngv-tws-mcp"
+version = "0.1.0"
+description = "Local, read-only MCP server giving Claude futures, options, Greeks and account risk from Interactive Brokers TWS"
+readme = "README.md"
+requires-python = ">=3.11"
+dependencies = [
+  # Pinned exactly: 3.1.0 shipped 2026-12-07 and was adopted on 2026-12-09, inside
+  # the 14-day cooldown, on Weston's say-so (the brief targets 3.x). Loosen to
+  # ">=3.1.0" after 2026-12-21.
+  "ib-async==3.1.0",
+  "mcp>=2.0",
+]
+
+[project.scripts]
+ngv-tws-mcp = "ngv_tws_mcp.server:main"
+
+[build-system]
+requires = ["hatchling"]
+build-backend = "hatchling.build"
+
+[tool.hatch.build.targets.wheel]
+packages = ["src/ngv_tws_mcp"]
+
+[dependency-groups]
+dev = [
+  "typer>=0.27.0",
+  "ruff>=0.16.0",
+  "pytest>=9.1.1",
+  "pytest-asyncio>=1.0",
+]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+addopts = "-q"
+asyncio_mode = "auto"
+asyncio_default_fixture_loop_scope = "function"
+
+# -- Ruff -----------------------------------------------------------------------
+[tool.ruff]
+# Same width as the other ngv-* repos, pinned so `ruff format` gives every
+# contributor and agent the same result instead of the 88-column default.
+line-length = 160
+
+# Complexity guardrails
+[tool.ruff.lint]
+select = [
+  "C901",    # McCabe cyclomatic complexity
+  "PLR0911", # too-many-return-statements
+  "PLR0912", # too-many-branches
+  "PLR0913", # too-many-arguments
+  "PLR0915", # too-many-statements
+  "PLC0415", # import-outside-top-level: imports go at the top unless a comment explains why
+  "I",       # isort: sorted, grouped import blocks
+  "F401",    # unused-import
+]
+
+[tool.ruff.lint.mccabe]
+max-complexity = 10
+
+[tool.ruff.lint.pylint]
+max-args = 6
+max-statements = 50
+max-branches = 8
+max-returns = 5
+
+[tool.ruff.lint.per-file-ignores]
+"tests/**" = ["PLR0915", "PLR0913", "PLC0415"]
+"scripts/**" = ["PLC0415"]
