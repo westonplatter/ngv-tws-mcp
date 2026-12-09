@@ -1,26 +1,44 @@
 # ngv-tws-mcp
 
-A local MCP server that gives Claude read-only access to Interactive Brokers TWS:
-futures, futures options, stock options, Greeks, positions and account risk. It
-never places, changes or cancels an order.
+An [MCP](https://modelcontextprotocol.io) server that lets Claude read your
+Interactive Brokers account through the TWS desktop app:
 
-**Status:** base layer only. The package installs and the tooling runs; no tool is
-built yet. The build order is in the [build brief](docs/specs/ngv-tws-mcp-build-brief.md).
+- quotes
+- option chains
+- Greeks
+- positions
+- account risk
 
-## Setup
+Works across futures, futures options, stocks and stock options.
 
-Requires [`uv`](https://docs.astral.sh/uv/) and Python 3.11 or newer.
+> **Status: design stage.** The project is set up and the design is written, but
+> the ten tools below are not built yet. Nothing here has been run against TWS.
+
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="docs/assets/capability-map-dark.svg">
+  <img src="docs/assets/capability-map-light.svg" alt="Capability map. Claude talks to the ngv-tws-mcp server over stdio, the server talks to the TWS desktop app over a local socket, and TWS talks to IBKR. Ten read-only tools cover connection status, account summary and balances, contract search, price snapshots and history, positions, option chains, option quotes with Greeks, and portfolio risk, for futures, futures options, stock options, stocks and indexes. Three locks keep it read-only: the TWS Read-Only API setting, a read-only API session, and order methods removed in code." width="988">
+</picture>
+
+## Requirements
+
+- TWS or IB Gateway, logged in, with API sockets enabled.
+- [`uv`](https://docs.astral.sh/uv/) and Python 3.11 or newer.
+- IBKR market data subscriptions for live quotes. Without them, quotes arrive
+  delayed and are labelled as such.
+
+Setup instructions will be added once the server runs. Settings are optional
+environment variables, listed in [.env.example](.env.example); the default port is
+7497 (paper TWS).
+
+## Development
 
 ```bash
 uv sync          # install dependencies, including the dev group
 uv run pytest    # run the tests; no TWS needed
 ```
 
-## Commands
-
 | Purpose             | Command                                              |
 | ------------------- | ---------------------------------------------------- |
-| Tests               | `uv run pytest`                                      |
 | Lint / format check | `task lint`                                          |
 | Format              | `task fmt`                                           |
 | Import check        | `uv run python scripts/check.py`                     |
@@ -28,28 +46,25 @@ uv run pytest    # run the tests; no TWS needed
 
 To enable the pre-commit hooks once per clone: `trunk git-hooks sync`.
 
-## Configuration
+The image above is generated. To change it, edit the content tables in
+`scripts/capability_map_svg.py` and run `uv run python scripts/capability_map_svg.py`.
 
-All settings are optional environment variables; see [.env.example](.env.example).
-The default port is 7497 (paper TWS). There are no secrets: TWS holds the login.
+| Doc                                                          | What it covers                                 |
+| ------------------------------------------------------------ | ---------------------------------------------- |
+| [Build brief](docs/specs/ngv-tws-mcp-build-brief.md)         | How it is being built: modules, tools, tests   |
+| [Server spec](docs/specs/ngv-tws-mcp-server-spec.md)         | Scope, instruments, safety                     |
+| [Capability map](docs/specs/ngv-tws-mcp-capability-map.html) | The original interactive version of the image  |
+| [IBKR sample data](docs/ibkr-sample-data.md)                 | Anonymizing account data in anything committed |
+| [AGENTS.md](AGENTS.md)                                       | Rules every change must follow                 |
 
-## Docs
-
-| Doc                                                           | What it covers                                 |
-| ------------------------------------------------------------- | ---------------------------------------------- |
-| [Build brief](docs/specs/ngv-tws-mcp-build-brief.md)          | How to build it: modules, tools, lock, tests   |
-| [Server spec](docs/specs/ngv-tws-mcp-server-spec.md)          | Scope, instruments, safety, Mac setup          |
-| [Capability map](docs/specs/ngv-tws-mcp-capability-map.html)  | Tool index and comparison with IBKR's connector |
-| [IBKR sample data](docs/ibkr-sample-data.md)                  | Anonymizing account data in anything committed |
-| [AGENTS.md](AGENTS.md)                                        | Rules every change must follow                 |
-
-## Not yet verified
-
-Nothing has been run against TWS.
-
-## Dependency notes
+### Dependency notes
 
 `ib-async` is pinned to 3.1.0 (released 2026-12-07). It was adopted on 2026-12-09,
-inside the 14-day dependency cooldown, as a deliberate exception: the brief targets
-3.x. It brought in `aeventkit` 3.0.1, `anest-asyncio` 2.0.0 and `protobuf` 7.36.2
-without a cutoff; everything else was locked with a 2026-11-25 cutoff.
+inside the project's 14-day dependency cooldown, as a deliberate exception. It
+brought in `aeventkit` 3.0.1, `anest-asyncio` 2.0.0 and `protobuf` 7.36.2 without a
+cutoff; everything else was locked with a 2026-11-25 cutoff.
+
+## Disclaimer
+
+This project is not affiliated with Interactive Brokers. It reads account data and
+computes risk figures for information only; check anything that matters against TWS.

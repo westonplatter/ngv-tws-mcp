@@ -1,0 +1,392 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 988 2215" width="988" height="2215" role="img" aria-labelledby="t d">
+<title id="t">ngv-tws-mcp capability map</title>
+<desc id="d">How data flows from Claude through the ngv-tws-mcp server to TWS and IBKR, the instruments it understands, its ten read-only tools, how Greeks are reported, the three locks that keep it read-only, and a comparison with the hosted IBKR connector.</desc>
+<rect width="988" height="2215" rx="12" fill="#0f1318"/>
+<g transform="translate(24 24)">
+<text x="0" y="18" font-family="-apple-system,BlinkMacSystemFont,'Segoe UI',Helvetica,Arial,sans-serif" font-size="18" fill="#e7ebf0" font-weight="600">How the data flows</text>
+<text x="0" y="42" font-family="-apple-system,BlinkMacSystemFont,'Segoe UI',Helvetica,Arial,sans-serif" font-size="13" fill="#98a2b1">Everything stays on your machine. Nothing reaches IBKR except through TWS, as it does today.</text>
+<rect x="1" y="61" width="178" height="134" rx="10" fill="#171c23" stroke="#2f3742" stroke-width="1"/>
+<text x="16" y="87" font-family="ui-monospace,SFMono-Regular,Menlo,Consolas,monospace" font-size="10.5" fill="#98a2b1" letter-spacing="0.8">YOU ASK</text>
+<text x="16" y="111" font-family="-apple-system,BlinkMacSystemFont,'Segoe UI',Helvetica,Arial,sans-serif" font-size="16" fill="#e7ebf0" font-weight="600">Claude</text>
+<text x="16" y="132" font-family="-apple-system,BlinkMacSystemFont,'Segoe UI',Helvetica,Arial,sans-serif" font-size="12.5" fill="#98a2b1">Claude Code or</text>
+<text x="16" y="148" font-family="-apple-system,BlinkMacSystemFont,'Segoe UI',Helvetica,Arial,sans-serif" font-size="12.5" fill="#98a2b1">Claude Desktop</text>
+<rect x="241" y="61" width="218" height="134" rx="10" fill="#1c2a44" stroke="#6b9cff" stroke-width="2"/>
+<text x="256" y="87" font-family="ui-monospace,SFMono-Regular,Menlo,Consolas,monospace" font-size="10.5" fill="#98a2b1" letter-spacing="0.8">READ-ONLY</text>
+<text x="256" y="111" font-family="-apple-system,BlinkMacSystemFont,'Segoe UI',Helvetica,Arial,sans-serif" font-size="16" fill="#e7ebf0" font-weight="600">ngv-tws-mcp</text>
+<text x="256" y="132" font-family="-apple-system,BlinkMacSystemFont,'Segoe UI',Helvetica,Arial,sans-serif" font-size="12.5" fill="#98a2b1">Python, ib_async, 10 tools</text>
+<rect x="256" y="143" width="72.3" height="18" rx="4" fill="#171c23" stroke="#2f3742" stroke-width="1"/>
+<text x="292.15" y="155.5" font-family="ui-monospace,SFMono-Regular,Menlo,Consolas,monospace" font-size="10.5" fill="#e7ebf0" text-anchor="middle">contracts</text>
+<rect x="334.3" y="143" width="79" height="18" rx="4" fill="#171c23" stroke="#2f3742" stroke-width="1"/>
+<text x="373.8" y="155.5" font-family="ui-monospace,SFMono-Regular,Menlo,Consolas,monospace" font-size="10.5" fill="#e7ebf0" text-anchor="middle">marketdata</text>
+<rect x="256" y="166" width="52.2" height="18" rx="4" fill="#171c23" stroke="#2f3742" stroke-width="1"/>
+<text x="282.1" y="178.5" font-family="ui-monospace,SFMono-Regular,Menlo,Consolas,monospace" font-size="10.5" fill="#e7ebf0" text-anchor="middle">greeks</text>
+<rect x="314.2" y="166" width="79" height="18" rx="4" fill="#171c23" stroke="#2f3742" stroke-width="1"/>
+<text x="353.7" y="178.5" font-family="ui-monospace,SFMono-Regular,Menlo,Consolas,monospace" font-size="10.5" fill="#e7ebf0" text-anchor="middle">connection</text>
+<rect x="521" y="61" width="178" height="134" rx="10" fill="#171c23" stroke="#2f3742" stroke-width="1"/>
+<text x="536" y="87" font-family="ui-monospace,SFMono-Regular,Menlo,Consolas,monospace" font-size="10.5" fill="#98a2b1" letter-spacing="0.8">ALREADY RUNNING</text>
+<text x="536" y="111" font-family="-apple-system,BlinkMacSystemFont,'Segoe UI',Helvetica,Arial,sans-serif" font-size="16" fill="#e7ebf0" font-weight="600">TWS desktop</text>
+<text x="536" y="132" font-family="-apple-system,BlinkMacSystemFont,'Segoe UI',Helvetica,Arial,sans-serif" font-size="12.5" fill="#98a2b1">Logged in, port 7497,</text>
+<text x="536" y="148" font-family="-apple-system,BlinkMacSystemFont,'Segoe UI',Helvetica,Arial,sans-serif" font-size="12.5" fill="#98a2b1">Read-Only API on</text>
+<rect x="761" y="61" width="178" height="134" rx="10" fill="#171c23" stroke="#2f3742" stroke-width="1"/>
+<text x="776" y="87" font-family="ui-monospace,SFMono-Regular,Menlo,Consolas,monospace" font-size="10.5" fill="#98a2b1" letter-spacing="0.8">YOUR ACCOUNT</text>
+<text x="776" y="111" font-family="-apple-system,BlinkMacSystemFont,'Segoe UI',Helvetica,Arial,sans-serif" font-size="16" fill="#e7ebf0" font-weight="600">IBKR</text>
+<text x="776" y="132" font-family="-apple-system,BlinkMacSystemFont,'Segoe UI',Helvetica,Arial,sans-serif" font-size="12.5" fill="#98a2b1">Subscriptions decide</text>
+<text x="776" y="148" font-family="-apple-system,BlinkMacSystemFont,'Segoe UI',Helvetica,Arial,sans-serif" font-size="12.5" fill="#98a2b1">live or delayed data</text>
+<path d="M190 128.0H228M222 123.0L229 128.0L222 133.0" fill="none" stroke="#98a2b1" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/>
+<text x="210" y="148" font-family="ui-monospace,SFMono-Regular,Menlo,Consolas,monospace" font-size="10.5" fill="#98a2b1" text-anchor="middle">stdio</text>
+<path d="M470 128.0H508M502 123.0L509 128.0L502 133.0" fill="none" stroke="#98a2b1" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/>
+<text x="490" y="148" font-family="ui-monospace,SFMono-Regular,Menlo,Consolas,monospace" font-size="10.5" fill="#98a2b1" text-anchor="middle">socket</text>
+<path d="M710 128.0H748M742 123.0L749 128.0L742 133.0" fill="none" stroke="#98a2b1" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/>
+<text x="730" y="148" font-family="ui-monospace,SFMono-Regular,Menlo,Consolas,monospace" font-size="10.5" fill="#98a2b1" text-anchor="middle">as today</text>
+<text x="0" y="251" font-family="-apple-system,BlinkMacSystemFont,'Segoe UI',Helvetica,Arial,sans-serif" font-size="18" fill="#e7ebf0" font-weight="600">Instruments it understands</text>
+<text x="0" y="275" font-family="-apple-system,BlinkMacSystemFont,'Segoe UI',Helvetica,Arial,sans-serif" font-size="13" fill="#98a2b1">Name a symbol. A known futures root resolves as a future; anything else resolves as a stock or ETF.</text>
+<rect x="0" y="294" width="226" height="240" rx="10" fill="#171c23" stroke="#2f3742" stroke-width="1"/>
+<rect x="1" y="295" width="224" height="3" rx="1.5" fill="#6b9cff"/>
+<rect x="14" y="310" width="32.1" height="18" rx="4" fill="none" stroke="#6b9cff" stroke-width="1"/>
+<text x="30.05" y="322.5" font-family="ui-monospace,SFMono-Regular,Menlo,Consolas,monospace" font-size="10.5" fill="#6b9cff" text-anchor="middle" font-weight="600">FUT</text>
+<text x="14" y="352" font-family="-apple-system,BlinkMacSystemFont,'Segoe UI',Helvetica,Arial,sans-serif" font-size="15" fill="#e7ebf0" font-weight="600">Futures</text>
+<rect x="14" y="364" width="25.4" height="18" rx="4" fill="#1f252e"/>
+<text x="26.7" y="376.5" font-family="ui-monospace,SFMono-Regular,Menlo,Consolas,monospace" font-size="10.5" fill="#e7ebf0" text-anchor="middle">ES</text>
+<rect x="43.4" y="364" width="32.1" height="18" rx="4" fill="#1f252e"/>
+<text x="59.45" y="376.5" font-family="ui-monospace,SFMono-Regular,Menlo,Consolas,monospace" font-size="10.5" fill="#e7ebf0" text-anchor="middle">MES</text>
+<rect x="79.5" y="364" width="25.4" height="18" rx="4" fill="#1f252e"/>
+<text x="92.2" y="376.5" font-family="ui-monospace,SFMono-Regular,Menlo,Consolas,monospace" font-size="10.5" fill="#e7ebf0" text-anchor="middle">NQ</text>
+<rect x="108.9" y="364" width="32.1" height="18" rx="4" fill="#1f252e"/>
+<text x="124.95" y="376.5" font-family="ui-monospace,SFMono-Regular,Menlo,Consolas,monospace" font-size="10.5" fill="#e7ebf0" text-anchor="middle">MNQ</text>
+<rect x="145" y="364" width="25.4" height="18" rx="4" fill="#1f252e"/>
+<text x="157.7" y="376.5" font-family="ui-monospace,SFMono-Regular,Menlo,Consolas,monospace" font-size="10.5" fill="#e7ebf0" text-anchor="middle">CL</text>
+<rect x="174.4" y="364" width="32.1" height="18" rx="4" fill="#1f252e"/>
+<text x="190.45" y="376.5" font-family="ui-monospace,SFMono-Regular,Menlo,Consolas,monospace" font-size="10.5" fill="#e7ebf0" text-anchor="middle">MCL</text>
+<rect x="14" y="387" width="25.4" height="18" rx="4" fill="#1f252e"/>
+<text x="26.7" y="399.5" font-family="ui-monospace,SFMono-Regular,Menlo,Consolas,monospace" font-size="10.5" fill="#e7ebf0" text-anchor="middle">GC</text>
+<rect x="43.4" y="387" width="25.4" height="18" rx="4" fill="#1f252e"/>
+<text x="56.1" y="399.5" font-family="ui-monospace,SFMono-Regular,Menlo,Consolas,monospace" font-size="10.5" fill="#e7ebf0" text-anchor="middle">ZN</text>
+<rect x="72.8" y="387" width="32.1" height="18" rx="4" fill="#1f252e"/>
+<text x="88.85" y="399.5" font-family="ui-monospace,SFMono-Regular,Menlo,Consolas,monospace" font-size="10.5" fill="#e7ebf0" text-anchor="middle">RTY</text>
+<rect x="108.9" y="387" width="32.1" height="18" rx="4" fill="#1f252e"/>
+<text x="124.95" y="399.5" font-family="ui-monospace,SFMono-Regular,Menlo,Consolas,monospace" font-size="10.5" fill="#e7ebf0" text-anchor="middle">M2K</text>
+<text x="14" y="428" font-family="-apple-system,BlinkMacSystemFont,'Segoe UI',Helvetica,Arial,sans-serif" font-size="11.5" fill="#98a2b1">Exchange</text>
+<text x="14" y="443" font-family="ui-monospace,SFMono-Regular,Menlo,Consolas,monospace" font-size="10.5" fill="#e7ebf0">CME · CBOT · NYMEX · COMEX</text>
+<text x="14" y="465" font-family="-apple-system,BlinkMacSystemFont,'Segoe UI',Helvetica,Arial,sans-serif" font-size="11.5" fill="#98a2b1">Months</text>
+<text x="14" y="480" font-family="ui-monospace,SFMono-Regular,Menlo,Consolas,monospace" font-size="10.5" fill="#e7ebf0">front · 202603 · H6 · Mar26</text>
+<text x="14" y="502" font-family="-apple-system,BlinkMacSystemFont,'Segoe UI',Helvetica,Arial,sans-serif" font-size="11.5" fill="#98a2b1">Multiplier</text>
+<text x="14" y="517" font-family="ui-monospace,SFMono-Regular,Menlo,Consolas,monospace" font-size="10.5" fill="#e7ebf0">from TWS (MES 5, CL 1000)</text>
+<rect x="238" y="294" width="226" height="240" rx="10" fill="#171c23" stroke="#2f3742" stroke-width="1"/>
+<rect x="239" y="295" width="224" height="3" rx="1.5" fill="#b48cf0"/>
+<rect x="252" y="310" width="32.1" height="18" rx="4" fill="none" stroke="#b48cf0" stroke-width="1"/>
+<text x="268.05" y="322.5" font-family="ui-monospace,SFMono-Regular,Menlo,Consolas,monospace" font-size="10.5" fill="#b48cf0" text-anchor="middle" font-weight="600">FOP</text>
+<text x="252" y="352" font-family="-apple-system,BlinkMacSystemFont,'Segoe UI',Helvetica,Arial,sans-serif" font-size="15" fill="#e7ebf0" font-weight="600">Futures options</text>
+<rect x="252" y="364" width="92.4" height="18" rx="4" fill="#1f252e"/>
+<text x="298.2" y="376.5" font-family="ui-monospace,SFMono-Regular,Menlo,Consolas,monospace" font-size="10.5" fill="#e7ebf0" text-anchor="middle">ES · E1A–E5D</text>
+<rect x="348.4" y="364" width="32.1" height="18" rx="4" fill="#1f252e"/>
+<text x="364.45" y="376.5" font-family="ui-monospace,SFMono-Regular,Menlo,Consolas,monospace" font-size="10.5" fill="#e7ebf0" text-anchor="middle">MES</text>
+<rect x="252" y="387" width="72.3" height="18" rx="4" fill="#1f252e"/>
+<text x="288.15" y="399.5" font-family="ui-monospace,SFMono-Regular,Menlo,Consolas,monospace" font-size="10.5" fill="#e7ebf0" text-anchor="middle">NQ · Q1A…</text>
+<rect x="328.3" y="387" width="58.9" height="18" rx="4" fill="#1f252e"/>
+<text x="357.75" y="399.5" font-family="ui-monospace,SFMono-Regular,Menlo,Consolas,monospace" font-size="10.5" fill="#e7ebf0" text-anchor="middle">CL · LO</text>
+<rect x="391.2" y="387" width="32.1" height="18" rx="4" fill="#1f252e"/>
+<text x="407.25" y="399.5" font-family="ui-monospace,SFMono-Regular,Menlo,Consolas,monospace" font-size="10.5" fill="#e7ebf0" text-anchor="middle">MCL</text>
+<text x="252" y="428" font-family="-apple-system,BlinkMacSystemFont,'Segoe UI',Helvetica,Arial,sans-serif" font-size="11.5" fill="#98a2b1">Chain</text>
+<text x="252" y="443" font-family="ui-monospace,SFMono-Regular,Menlo,Consolas,monospace" font-size="10.5" fill="#e7ebf0">per future month</text>
+<text x="252" y="465" font-family="-apple-system,BlinkMacSystemFont,'Segoe UI',Helvetica,Arial,sans-serif" font-size="11.5" fill="#98a2b1">Series</text>
+<text x="252" y="480" font-family="ui-monospace,SFMono-Regular,Menlo,Consolas,monospace" font-size="10.5" fill="#e7ebf0">quarterly · weekly · daily</text>
+<text x="252" y="502" font-family="-apple-system,BlinkMacSystemFont,'Segoe UI',Helvetica,Arial,sans-serif" font-size="11.5" fill="#98a2b1">Greeks</text>
+<text x="252" y="517" font-family="ui-monospace,SFMono-Regular,Menlo,Consolas,monospace" font-size="10.5" fill="#e7ebf0">TWS model, else Black-76</text>
+<rect x="476" y="294" width="226" height="240" rx="10" fill="#171c23" stroke="#2f3742" stroke-width="1"/>
+<rect x="477" y="295" width="224" height="3" rx="1.5" fill="#3fc79f"/>
+<rect x="490" y="310" width="32.1" height="18" rx="4" fill="none" stroke="#3fc79f" stroke-width="1"/>
+<text x="506.05" y="322.5" font-family="ui-monospace,SFMono-Regular,Menlo,Consolas,monospace" font-size="10.5" fill="#3fc79f" text-anchor="middle" font-weight="600">OPT</text>
+<text x="490" y="352" font-family="-apple-system,BlinkMacSystemFont,'Segoe UI',Helvetica,Arial,sans-serif" font-size="15" fill="#e7ebf0" font-weight="600">Stock options</text>
+<rect x="490" y="364" width="38.8" height="18" rx="4" fill="#1f252e"/>
+<text x="509.4" y="376.5" font-family="ui-monospace,SFMono-Regular,Menlo,Consolas,monospace" font-size="10.5" fill="#e7ebf0" text-anchor="middle">AAPL</text>
+<rect x="532.8" y="364" width="38.8" height="18" rx="4" fill="#1f252e"/>
+<text x="552.2" y="376.5" font-family="ui-monospace,SFMono-Regular,Menlo,Consolas,monospace" font-size="10.5" fill="#e7ebf0" text-anchor="middle">MSFT</text>
+<rect x="575.6" y="364" width="45.5" height="18" rx="4" fill="#1f252e"/>
+<text x="598.35" y="376.5" font-family="ui-monospace,SFMono-Regular,Menlo,Consolas,monospace" font-size="10.5" fill="#e7ebf0" text-anchor="middle">GOOGL</text>
+<rect x="625.1" y="364" width="32.1" height="18" rx="4" fill="#1f252e"/>
+<text x="641.15" y="376.5" font-family="ui-monospace,SFMono-Regular,Menlo,Consolas,monospace" font-size="10.5" fill="#e7ebf0" text-anchor="middle">SPY</text>
+<rect x="490" y="387" width="32.1" height="18" rx="4" fill="#1f252e"/>
+<text x="506.05" y="399.5" font-family="ui-monospace,SFMono-Regular,Menlo,Consolas,monospace" font-size="10.5" fill="#e7ebf0" text-anchor="middle">QQQ</text>
+<text x="490" y="428" font-family="-apple-system,BlinkMacSystemFont,'Segoe UI',Helvetica,Arial,sans-serif" font-size="11.5" fill="#98a2b1">Routing</text>
+<text x="490" y="443" font-family="ui-monospace,SFMono-Regular,Menlo,Consolas,monospace" font-size="10.5" fill="#e7ebf0">SMART</text>
+<text x="490" y="465" font-family="-apple-system,BlinkMacSystemFont,'Segoe UI',Helvetica,Arial,sans-serif" font-size="11.5" fill="#98a2b1">Multiplier</text>
+<text x="490" y="480" font-family="ui-monospace,SFMono-Regular,Menlo,Consolas,monospace" font-size="10.5" fill="#e7ebf0">100</text>
+<text x="490" y="502" font-family="-apple-system,BlinkMacSystemFont,'Segoe UI',Helvetica,Arial,sans-serif" font-size="11.5" fill="#98a2b1">Greeks</text>
+<text x="490" y="517" font-family="ui-monospace,SFMono-Regular,Menlo,Consolas,monospace" font-size="10.5" fill="#e7ebf0">TWS model, else Black-Scholes</text>
+<rect x="714" y="294" width="226" height="240" rx="10" fill="#171c23" stroke="#2f3742" stroke-width="1"/>
+<rect x="715" y="295" width="224" height="3" rx="1.5" fill="#e0a040"/>
+<rect x="728" y="310" width="72.3" height="18" rx="4" fill="none" stroke="#e0a040" stroke-width="1"/>
+<text x="764.15" y="322.5" font-family="ui-monospace,SFMono-Regular,Menlo,Consolas,monospace" font-size="10.5" fill="#e0a040" text-anchor="middle" font-weight="600">STK · IND</text>
+<text x="728" y="352" font-family="-apple-system,BlinkMacSystemFont,'Segoe UI',Helvetica,Arial,sans-serif" font-size="15" fill="#e7ebf0" font-weight="600">Stocks and indexes</text>
+<rect x="728" y="364" width="38.8" height="18" rx="4" fill="#1f252e"/>
+<text x="747.4" y="376.5" font-family="ui-monospace,SFMono-Regular,Menlo,Consolas,monospace" font-size="10.5" fill="#e7ebf0" text-anchor="middle">AAPL</text>
+<rect x="770.8" y="364" width="38.8" height="18" rx="4" fill="#1f252e"/>
+<text x="790.2" y="376.5" font-family="ui-monospace,SFMono-Regular,Menlo,Consolas,monospace" font-size="10.5" fill="#e7ebf0" text-anchor="middle">MSFT</text>
+<rect x="813.6" y="364" width="32.1" height="18" rx="4" fill="#1f252e"/>
+<text x="829.65" y="376.5" font-family="ui-monospace,SFMono-Regular,Menlo,Consolas,monospace" font-size="10.5" fill="#e7ebf0" text-anchor="middle">SPY</text>
+<rect x="849.7" y="364" width="32.1" height="18" rx="4" fill="#1f252e"/>
+<text x="865.75" y="376.5" font-family="ui-monospace,SFMono-Regular,Menlo,Consolas,monospace" font-size="10.5" fill="#e7ebf0" text-anchor="middle">SPX</text>
+<rect x="885.8" y="364" width="32.1" height="18" rx="4" fill="#1f252e"/>
+<text x="901.85" y="376.5" font-family="ui-monospace,SFMono-Regular,Menlo,Consolas,monospace" font-size="10.5" fill="#e7ebf0" text-anchor="middle">VIX</text>
+<text x="728" y="428" font-family="-apple-system,BlinkMacSystemFont,'Segoe UI',Helvetica,Arial,sans-serif" font-size="11.5" fill="#98a2b1">Use</text>
+<text x="728" y="443" font-family="ui-monospace,SFMono-Regular,Menlo,Consolas,monospace" font-size="10.5" fill="#e7ebf0">quotes, bars, positions</text>
+<text x="728" y="465" font-family="-apple-system,BlinkMacSystemFont,'Segoe UI',Helvetica,Arial,sans-serif" font-size="11.5" fill="#98a2b1">Delta</text>
+<text x="728" y="480" font-family="ui-monospace,SFMono-Regular,Menlo,Consolas,monospace" font-size="10.5" fill="#e7ebf0">1 per share</text>
+<text x="728" y="502" font-family="-apple-system,BlinkMacSystemFont,'Segoe UI',Helvetica,Arial,sans-serif" font-size="11.5" fill="#98a2b1">Index options</text>
+<text x="728" y="517" font-family="ui-monospace,SFMono-Regular,Menlo,Consolas,monospace" font-size="10.5" fill="#e7ebf0">later</text>
+<text x="0" y="590" font-family="-apple-system,BlinkMacSystemFont,'Segoe UI',Helvetica,Arial,sans-serif" font-size="18" fill="#e7ebf0" font-weight="600">The ten tools</text>
+<text x="0" y="614" font-family="-apple-system,BlinkMacSystemFont,'Segoe UI',Helvetica,Arial,sans-serif" font-size="13" fill="#98a2b1">All read-only. A tick means the tool has the same name as one in Interactive Brokers&#x27; own hosted connector for Claude.</text>
+<rect x="0.5" y="633" width="939" height="328" rx="10" fill="#171c23" stroke="#2f3742" stroke-width="1"/>
+<path d="M1 661V643a9 9 0 0 1 9 -9H930a9 9 0 0 1 9 9V661Z" fill="#1f252e"/>
+<text x="16" y="652" font-family="-apple-system,BlinkMacSystemFont,'Segoe UI',Helvetica,Arial,sans-serif" font-size="11.5" fill="#98a2b1" font-weight="500">Tool</text>
+<text x="212" y="652" font-family="-apple-system,BlinkMacSystemFont,'Segoe UI',Helvetica,Arial,sans-serif" font-size="11.5" fill="#98a2b1" font-weight="500">What it returns</text>
+<text x="540" y="652" font-family="-apple-system,BlinkMacSystemFont,'Segoe UI',Helvetica,Arial,sans-serif" font-size="11.5" fill="#98a2b1" font-weight="500">You could ask</text>
+<text x="832" y="652" font-family="-apple-system,BlinkMacSystemFont,'Segoe UI',Helvetica,Arial,sans-serif" font-size="11.5" fill="#98a2b1" font-weight="500">IBKR&#x27;s name</text>
+<path d="M1 661H939" fill="none" stroke="#2f3742" stroke-width="1" stroke-linecap="round" stroke-linejoin="round"/>
+<text x="16" y="680" font-family="ui-monospace,SFMono-Regular,Menlo,Consolas,monospace" font-size="11.5" fill="#e7ebf0" font-weight="600">get_connection_status</text>
+<text x="212" y="680" font-family="-apple-system,BlinkMacSystemFont,'Segoe UI',Helvetica,Arial,sans-serif" font-size="12.5" fill="#e7ebf0">Is TWS reachable, which account, live or delayed</text>
+<text x="540" y="680" font-family="-apple-system,BlinkMacSystemFont,'Segoe UI',Helvetica,Arial,sans-serif" font-size="12.5" fill="#98a2b1">“Are you connected to TWS?”</text>
+<path d="M1 691H939" fill="none" stroke="#2f3742" stroke-width="1" stroke-linecap="round" stroke-linejoin="round"/>
+<text x="16" y="710" font-family="ui-monospace,SFMono-Regular,Menlo,Consolas,monospace" font-size="11.5" fill="#e7ebf0" font-weight="600">get_account_summary</text>
+<text x="212" y="710" font-family="-apple-system,BlinkMacSystemFont,'Segoe UI',Helvetica,Arial,sans-serif" font-size="12.5" fill="#e7ebf0">Net liquidation, margin, excess liquidity, P&amp;L</text>
+<text x="540" y="710" font-family="-apple-system,BlinkMacSystemFont,'Segoe UI',Helvetica,Arial,sans-serif" font-size="12.5" fill="#98a2b1">“How much margin am I using?”</text>
+<path d="M862 706l4 4l8 -9" fill="none" stroke="#4cc47e" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/>
+<path d="M1 721H939" fill="none" stroke="#2f3742" stroke-width="1" stroke-linecap="round" stroke-linejoin="round"/>
+<text x="16" y="740" font-family="ui-monospace,SFMono-Regular,Menlo,Consolas,monospace" font-size="11.5" fill="#e7ebf0" font-weight="600">get_account_balances</text>
+<text x="212" y="740" font-family="-apple-system,BlinkMacSystemFont,'Segoe UI',Helvetica,Arial,sans-serif" font-size="12.5" fill="#e7ebf0">Cash by currency, settled cash, accrued interest</text>
+<text x="540" y="740" font-family="-apple-system,BlinkMacSystemFont,'Segoe UI',Helvetica,Arial,sans-serif" font-size="12.5" fill="#98a2b1">“How much cash do I have?”</text>
+<path d="M862 736l4 4l8 -9" fill="none" stroke="#4cc47e" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/>
+<path d="M1 751H939" fill="none" stroke="#2f3742" stroke-width="1" stroke-linecap="round" stroke-linejoin="round"/>
+<text x="16" y="770" font-family="ui-monospace,SFMono-Regular,Menlo,Consolas,monospace" font-size="11.5" fill="#e7ebf0" font-weight="600">search_contracts</text>
+<text x="212" y="770" font-family="-apple-system,BlinkMacSystemFont,'Segoe UI',Helvetica,Arial,sans-serif" font-size="12.5" fill="#e7ebf0">Find a contract; every month for a futures root</text>
+<text x="540" y="770" font-family="-apple-system,BlinkMacSystemFont,'Segoe UI',Helvetica,Arial,sans-serif" font-size="12.5" fill="#98a2b1">“What CL months are listed?”</text>
+<path d="M862 766l4 4l8 -9" fill="none" stroke="#4cc47e" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/>
+<path d="M1 781H939" fill="none" stroke="#2f3742" stroke-width="1" stroke-linecap="round" stroke-linejoin="round"/>
+<text x="16" y="800" font-family="ui-monospace,SFMono-Regular,Menlo,Consolas,monospace" font-size="11.5" fill="#e7ebf0" font-weight="600">get_price_snapshot</text>
+<text x="212" y="800" font-family="-apple-system,BlinkMacSystemFont,'Segoe UI',Helvetica,Arial,sans-serif" font-size="12.5" fill="#e7ebf0">Bid, ask, last and change, live or delayed</text>
+<text x="540" y="800" font-family="-apple-system,BlinkMacSystemFont,'Segoe UI',Helvetica,Arial,sans-serif" font-size="12.5" fill="#98a2b1">“Where is MES March trading?”</text>
+<path d="M862 796l4 4l8 -9" fill="none" stroke="#4cc47e" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/>
+<path d="M1 811H939" fill="none" stroke="#2f3742" stroke-width="1" stroke-linecap="round" stroke-linejoin="round"/>
+<text x="16" y="830" font-family="ui-monospace,SFMono-Regular,Menlo,Consolas,monospace" font-size="11.5" fill="#e7ebf0" font-weight="600">get_price_history</text>
+<text x="212" y="830" font-family="-apple-system,BlinkMacSystemFont,'Segoe UI',Helvetica,Arial,sans-serif" font-size="12.5" fill="#e7ebf0">OHLCV bars, or implied-volatility history</text>
+<text x="540" y="830" font-family="-apple-system,BlinkMacSystemFont,'Segoe UI',Helvetica,Arial,sans-serif" font-size="12.5" fill="#98a2b1">“Daily NQ bars for the last month”</text>
+<path d="M862 826l4 4l8 -9" fill="none" stroke="#4cc47e" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/>
+<path d="M1 841H939" fill="none" stroke="#2f3742" stroke-width="1" stroke-linecap="round" stroke-linejoin="round"/>
+<text x="16" y="860" font-family="ui-monospace,SFMono-Regular,Menlo,Consolas,monospace" font-size="11.5" fill="#e7ebf0" font-weight="600">get_account_positions</text>
+<text x="212" y="860" font-family="-apple-system,BlinkMacSystemFont,'Segoe UI',Helvetica,Arial,sans-serif" font-size="12.5" fill="#e7ebf0">Every position with P&amp;L and Greeks</text>
+<text x="540" y="860" font-family="-apple-system,BlinkMacSystemFont,'Segoe UI',Helvetica,Arial,sans-serif" font-size="12.5" fill="#98a2b1">“Show my positions with Greeks”</text>
+<path d="M862 856l4 4l8 -9" fill="none" stroke="#4cc47e" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/>
+<path d="M1 871H939" fill="none" stroke="#2f3742" stroke-width="1" stroke-linecap="round" stroke-linejoin="round"/>
+<text x="16" y="890" font-family="ui-monospace,SFMono-Regular,Menlo,Consolas,monospace" font-size="11.5" fill="#e7ebf0" font-weight="600">get_option_chain</text>
+<text x="212" y="890" font-family="-apple-system,BlinkMacSystemFont,'Segoe UI',Helvetica,Arial,sans-serif" font-size="12.5" fill="#e7ebf0">Expirations by series, strikes near the money</text>
+<text x="540" y="890" font-family="-apple-system,BlinkMacSystemFont,'Segoe UI',Helvetica,Arial,sans-serif" font-size="12.5" fill="#98a2b1">“Show the ES expirations for March”</text>
+<path d="M1 901H939" fill="none" stroke="#2f3742" stroke-width="1" stroke-linecap="round" stroke-linejoin="round"/>
+<text x="16" y="920" font-family="ui-monospace,SFMono-Regular,Menlo,Consolas,monospace" font-size="11.5" fill="#e7ebf0" font-weight="600">get_option_quotes</text>
+<text x="212" y="920" font-family="-apple-system,BlinkMacSystemFont,'Segoe UI',Helvetica,Arial,sans-serif" font-size="12.5" fill="#e7ebf0">Prices, IV and Greeks for chosen strikes</text>
+<text x="540" y="920" font-family="-apple-system,BlinkMacSystemFont,'Segoe UI',Helvetica,Arial,sans-serif" font-size="12.5" fill="#98a2b1">“Quote the AAPL Jan 230 calls”</text>
+<path d="M1 931H939" fill="none" stroke="#2f3742" stroke-width="1" stroke-linecap="round" stroke-linejoin="round"/>
+<text x="16" y="950" font-family="ui-monospace,SFMono-Regular,Menlo,Consolas,monospace" font-size="11.5" fill="#e7ebf0" font-weight="600">get_portfolio_risk</text>
+<text x="212" y="950" font-family="-apple-system,BlinkMacSystemFont,'Segoe UI',Helvetica,Arial,sans-serif" font-size="12.5" fill="#e7ebf0">Net Greeks per underlying and in total</text>
+<text x="540" y="950" font-family="-apple-system,BlinkMacSystemFont,'Segoe UI',Helvetica,Arial,sans-serif" font-size="12.5" fill="#98a2b1">“What is my net delta by underlying?”</text>
+<rect x="0.5" y="1001" width="463" height="291" rx="10" fill="#171c23" stroke="#2f3742" stroke-width="1"/>
+<rect x="476.5" y="1001" width="463" height="291" rx="10" fill="#171c23" stroke="#2f3742" stroke-width="1"/>
+<text x="20" y="1033" font-family="-apple-system,BlinkMacSystemFont,'Segoe UI',Helvetica,Arial,sans-serif" font-size="16" fill="#e7ebf0" font-weight="600">Greeks, per contract and per book</text>
+<text x="20" y="1057" font-family="-apple-system,BlinkMacSystemFont,'Segoe UI',Helvetica,Arial,sans-serif" font-size="12" fill="#98a2b1">TWS model Greeks first. If TWS has none (delayed data, closed market),</text>
+<text x="20" y="1074" font-family="-apple-system,BlinkMacSystemFont,'Segoe UI',Helvetica,Arial,sans-serif" font-size="12" fill="#98a2b1">they are computed locally from the mid price and labelled as such.</text>
+<text x="20" y="1099" font-family="ui-monospace,SFMono-Regular,Menlo,Consolas,monospace" font-size="12.5" fill="#e7ebf0" font-weight="600">Δ delta</text>
+<text x="104" y="1099" font-family="-apple-system,BlinkMacSystemFont,'Segoe UI',Helvetica,Arial,sans-serif" font-size="12.5" fill="#98a2b1">underlying-equivalent contracts or shares, and dollar</text>
+<text x="104" y="1116" font-family="-apple-system,BlinkMacSystemFont,'Segoe UI',Helvetica,Arial,sans-serif" font-size="12.5" fill="#98a2b1">delta</text>
+<text x="20" y="1139" font-family="ui-monospace,SFMono-Regular,Menlo,Consolas,monospace" font-size="12.5" fill="#e7ebf0" font-weight="600">Γ gamma</text>
+<text x="104" y="1139" font-family="-apple-system,BlinkMacSystemFont,'Segoe UI',Helvetica,Arial,sans-serif" font-size="12.5" fill="#98a2b1">change in position delta per 1-point move</text>
+<text x="20" y="1162" font-family="ui-monospace,SFMono-Regular,Menlo,Consolas,monospace" font-size="12.5" fill="#e7ebf0" font-weight="600">Θ theta</text>
+<text x="104" y="1162" font-family="-apple-system,BlinkMacSystemFont,'Segoe UI',Helvetica,Arial,sans-serif" font-size="12.5" fill="#98a2b1">dollars per calendar day</text>
+<text x="20" y="1185" font-family="ui-monospace,SFMono-Regular,Menlo,Consolas,monospace" font-size="12.5" fill="#e7ebf0" font-weight="600">ν vega</text>
+<text x="104" y="1185" font-family="-apple-system,BlinkMacSystemFont,'Segoe UI',Helvetica,Arial,sans-serif" font-size="12.5" fill="#98a2b1">dollars per 1 point of implied volatility</text>
+<text x="20" y="1208" font-family="ui-monospace,SFMono-Regular,Menlo,Consolas,monospace" font-size="12.5" fill="#e7ebf0" font-weight="600">IV</text>
+<text x="104" y="1208" font-family="-apple-system,BlinkMacSystemFont,'Segoe UI',Helvetica,Arial,sans-serif" font-size="12.5" fill="#98a2b1">implied volatility per option, and IV history for the</text>
+<text x="104" y="1225" font-family="-apple-system,BlinkMacSystemFont,'Segoe UI',Helvetica,Arial,sans-serif" font-size="12.5" fill="#98a2b1">underlying</text>
+<text x="20" y="1254" font-family="-apple-system,BlinkMacSystemFont,'Segoe UI',Helvetica,Arial,sans-serif" font-size="12" fill="#98a2b1">Totals group by underlying, so MES futures, MES quarterlies and MES</text>
+<text x="20" y="1271" font-family="-apple-system,BlinkMacSystemFont,'Segoe UI',Helvetica,Arial,sans-serif" font-size="12" fill="#98a2b1">weeklies add up together.</text>
+<text x="496" y="1033" font-family="-apple-system,BlinkMacSystemFont,'Segoe UI',Helvetica,Arial,sans-serif" font-size="16" fill="#e7ebf0" font-weight="600">Three locks keep it read-only</text>
+<circle cx="508" cy="1059" r="11" fill="none" stroke="#4cc47e" stroke-width="1.5"/>
+<text x="508" y="1063" font-family="ui-monospace,SFMono-Regular,Menlo,Consolas,monospace" font-size="11.5" fill="#4cc47e" text-anchor="middle" font-weight="600">1</text>
+<text x="532" y="1063" font-family="-apple-system,BlinkMacSystemFont,'Segoe UI',Helvetica,Arial,sans-serif" font-size="13" fill="#e7ebf0" font-weight="600">TWS &quot;Read-Only API&quot; setting.</text>
+<text x="532" y="1081" font-family="-apple-system,BlinkMacSystemFont,'Segoe UI',Helvetica,Arial,sans-serif" font-size="12.5" fill="#98a2b1">TWS itself rejects orders from API clients.</text>
+<circle cx="508" cy="1106" r="11" fill="none" stroke="#4cc47e" stroke-width="1.5"/>
+<text x="508" y="1110" font-family="ui-monospace,SFMono-Regular,Menlo,Consolas,monospace" font-size="11.5" fill="#4cc47e" text-anchor="middle" font-weight="600">2</text>
+<text x="532" y="1110" font-family="-apple-system,BlinkMacSystemFont,'Segoe UI',Helvetica,Arial,sans-serif" font-size="13" fill="#e7ebf0" font-weight="600">Read-only API session.</text>
+<text x="532" y="1128" font-family="-apple-system,BlinkMacSystemFont,'Segoe UI',Helvetica,Arial,sans-serif" font-size="12.5" fill="#98a2b1">The server connects in read-only mode.</text>
+<circle cx="508" cy="1153" r="11" fill="none" stroke="#4cc47e" stroke-width="1.5"/>
+<text x="508" y="1157" font-family="ui-monospace,SFMono-Regular,Menlo,Consolas,monospace" font-size="11.5" fill="#4cc47e" text-anchor="middle" font-weight="600">3</text>
+<text x="532" y="1157" font-family="-apple-system,BlinkMacSystemFont,'Segoe UI',Helvetica,Arial,sans-serif" font-size="13" fill="#e7ebf0" font-weight="600">Order methods removed in code.</text>
+<text x="532" y="1175" font-family="-apple-system,BlinkMacSystemFont,'Segoe UI',Helvetica,Arial,sans-serif" font-size="12.5" fill="#98a2b1">They raise an error, a test checks it, and no order tool</text>
+<text x="532" y="1192" font-family="-apple-system,BlinkMacSystemFont,'Segoe UI',Helvetica,Arial,sans-serif" font-size="12.5" fill="#98a2b1">exists.</text>
+<rect x="496" y="1221" width="85.7" height="18" rx="4" fill="none" stroke="#f06a5e" stroke-width="1"/>
+<text x="538.85" y="1233.5" font-family="ui-monospace,SFMono-Regular,Menlo,Consolas,monospace" font-size="10.5" fill="#f06a5e" text-anchor="middle" text-decoration="line-through">place order</text>
+<rect x="587.7" y="1221" width="52.2" height="18" rx="4" fill="none" stroke="#f06a5e" stroke-width="1"/>
+<text x="613.8" y="1233.5" font-family="ui-monospace,SFMono-Regular,Menlo,Consolas,monospace" font-size="10.5" fill="#f06a5e" text-anchor="middle" text-decoration="line-through">modify</text>
+<rect x="645.9" y="1221" width="52.2" height="18" rx="4" fill="none" stroke="#f06a5e" stroke-width="1"/>
+<text x="672" y="1233.5" font-family="ui-monospace,SFMono-Regular,Menlo,Consolas,monospace" font-size="10.5" fill="#f06a5e" text-anchor="middle" text-decoration="line-through">cancel</text>
+<rect x="704.1" y="1221" width="58.9" height="18" rx="4" fill="none" stroke="#f06a5e" stroke-width="1"/>
+<text x="733.55" y="1233.5" font-family="ui-monospace,SFMono-Regular,Menlo,Consolas,monospace" font-size="10.5" fill="#f06a5e" text-anchor="middle" text-decoration="line-through">what-if</text>
+<rect x="769" y="1221" width="65.6" height="18" rx="4" fill="none" stroke="#f06a5e" stroke-width="1"/>
+<text x="801.8" y="1233.5" font-family="ui-monospace,SFMono-Regular,Menlo,Consolas,monospace" font-size="10.5" fill="#f06a5e" text-anchor="middle" text-decoration="line-through">exercise</text>
+<text x="0" y="1348" font-family="-apple-system,BlinkMacSystemFont,'Segoe UI',Helvetica,Arial,sans-serif" font-size="18" fill="#e7ebf0" font-weight="600">Compared with the hosted IBKR connector</text>
+<text x="0" y="1372" font-family="-apple-system,BlinkMacSystemFont,'Segoe UI',Helvetica,Arial,sans-serif" font-size="13" fill="#98a2b1">Interactive Brokers publishes its own connector for Claude, which runs on IBKR&#x27;s servers. The two overlap on quotes, positions and balances,</text>
+<text x="0" y="1389" font-family="-apple-system,BlinkMacSystemFont,'Segoe UI',Helvetica,Arial,sans-serif" font-size="13" fill="#98a2b1">and work side by side.</text>
+<rect x="0.5" y="1408" width="939" height="588" rx="10" fill="#171c23" stroke="#2f3742" stroke-width="1"/>
+<path d="M1 1436V1418a9 9 0 0 1 9 -9H930a9 9 0 0 1 9 9V1436Z" fill="#1f252e"/>
+<text x="16" y="1427" font-family="-apple-system,BlinkMacSystemFont,'Segoe UI',Helvetica,Arial,sans-serif" font-size="11.5" fill="#98a2b1" font-weight="500">Capability</text>
+<text x="236" y="1427" font-family="-apple-system,BlinkMacSystemFont,'Segoe UI',Helvetica,Arial,sans-serif" font-size="11.5" fill="#98a2b1" font-weight="500">ngv-tws-mcp</text>
+<text x="590" y="1427" font-family="-apple-system,BlinkMacSystemFont,'Segoe UI',Helvetica,Arial,sans-serif" font-size="11.5" fill="#98a2b1" font-weight="500">IBKR connector (hosted)</text>
+<path d="M1 1436H939" fill="none" stroke="#2f3742" stroke-width="1" stroke-linecap="round" stroke-linejoin="round"/>
+<rect x="1" y="1436.5" width="938" height="23" rx="0" fill="#1f252e"/>
+<text x="16" y="1452" font-family="ui-monospace,SFMono-Regular,Menlo,Consolas,monospace" font-size="10.5" fill="#98a2b1" letter-spacing="0.6">SETUP</text>
+<path d="M1 1460H939" fill="none" stroke="#2f3742" stroke-width="1" stroke-linecap="round" stroke-linejoin="round"/>
+<text x="16" y="1479" font-family="-apple-system,BlinkMacSystemFont,'Segoe UI',Helvetica,Arial,sans-serif" font-size="12.5" fill="#e7ebf0" font-weight="500">Where it runs</text>
+<text x="236" y="1479" font-family="-apple-system,BlinkMacSystemFont,'Segoe UI',Helvetica,Arial,sans-serif" font-size="12.5" fill="#e7ebf0">Your machine, with TWS open and logged in</text>
+<text x="590" y="1479" font-family="-apple-system,BlinkMacSystemFont,'Segoe UI',Helvetica,Arial,sans-serif" font-size="12.5" fill="#e7ebf0">IBKR&#x27;s servers; web, phone or desktop</text>
+<path d="M1 1489H939" fill="none" stroke="#2f3742" stroke-width="1" stroke-linecap="round" stroke-linejoin="round"/>
+<text x="16" y="1508" font-family="-apple-system,BlinkMacSystemFont,'Segoe UI',Helvetica,Arial,sans-serif" font-size="12.5" fill="#e7ebf0" font-weight="500">Sign-in</text>
+<text x="236" y="1508" font-family="-apple-system,BlinkMacSystemFont,'Segoe UI',Helvetica,Arial,sans-serif" font-size="12.5" fill="#e7ebf0">None; uses the TWS session</text>
+<text x="590" y="1508" font-family="-apple-system,BlinkMacSystemFont,'Segoe UI',Helvetica,Arial,sans-serif" font-size="12.5" fill="#e7ebf0">OAuth through IBKR</text>
+<path d="M1 1518H939" fill="none" stroke="#2f3742" stroke-width="1" stroke-linecap="round" stroke-linejoin="round"/>
+<text x="16" y="1537" font-family="-apple-system,BlinkMacSystemFont,'Segoe UI',Helvetica,Arial,sans-serif" font-size="12.5" fill="#e7ebf0" font-weight="500">Paper account</text>
+<rect x="236" y="1524" width="32.1" height="18" rx="4" fill="none" stroke="#4cc47e" stroke-width="1"/>
+<text x="252.05" y="1536.5" font-family="ui-monospace,SFMono-Regular,Menlo,Consolas,monospace" font-size="10.5" fill="#4cc47e" text-anchor="middle" font-weight="600">yes</text>
+<text x="276.1" y="1537" font-family="-apple-system,BlinkMacSystemFont,'Segoe UI',Helvetica,Arial,sans-serif" font-size="12.5" fill="#e7ebf0">point it at port 7497</text>
+<rect x="590" y="1524" width="25.4" height="18" rx="4" fill="none" stroke="#2f3742" stroke-width="1"/>
+<text x="602.7" y="1536.5" font-family="ui-monospace,SFMono-Regular,Menlo,Consolas,monospace" font-size="10.5" fill="#98a2b1" text-anchor="middle" font-weight="600">no</text>
+<text x="623.4" y="1537" font-family="-apple-system,BlinkMacSystemFont,'Segoe UI',Helvetica,Arial,sans-serif" font-size="12.5" fill="#e7ebf0">reported as live accounts only</text>
+<path d="M1 1547H939" fill="none" stroke="#2f3742" stroke-width="1" stroke-linecap="round" stroke-linejoin="round"/>
+<text x="16" y="1566" font-family="-apple-system,BlinkMacSystemFont,'Segoe UI',Helvetica,Arial,sans-serif" font-size="12.5" fill="#e7ebf0" font-weight="500">Can you change it</text>
+<rect x="236" y="1553" width="32.1" height="18" rx="4" fill="none" stroke="#4cc47e" stroke-width="1"/>
+<text x="252.05" y="1565.5" font-family="ui-monospace,SFMono-Regular,Menlo,Consolas,monospace" font-size="10.5" fill="#4cc47e" text-anchor="middle" font-weight="600">yes</text>
+<text x="276.1" y="1566" font-family="-apple-system,BlinkMacSystemFont,'Segoe UI',Helvetica,Arial,sans-serif" font-size="12.5" fill="#e7ebf0">your code, add tools any time</text>
+<rect x="590" y="1553" width="25.4" height="18" rx="4" fill="none" stroke="#2f3742" stroke-width="1"/>
+<text x="602.7" y="1565.5" font-family="ui-monospace,SFMono-Regular,Menlo,Consolas,monospace" font-size="10.5" fill="#98a2b1" text-anchor="middle" font-weight="600">no</text>
+<text x="623.4" y="1566" font-family="-apple-system,BlinkMacSystemFont,'Segoe UI',Helvetica,Arial,sans-serif" font-size="12.5" fill="#e7ebf0">tool set fixed by IBKR</text>
+<path d="M1 1576H939" fill="none" stroke="#2f3742" stroke-width="1" stroke-linecap="round" stroke-linejoin="round"/>
+<rect x="1" y="1576.5" width="938" height="23" rx="0" fill="#1f252e"/>
+<text x="16" y="1592" font-family="ui-monospace,SFMono-Regular,Menlo,Consolas,monospace" font-size="10.5" fill="#98a2b1" letter-spacing="0.6">ACCOUNT</text>
+<path d="M1 1600H939" fill="none" stroke="#2f3742" stroke-width="1" stroke-linecap="round" stroke-linejoin="round"/>
+<text x="16" y="1619" font-family="-apple-system,BlinkMacSystemFont,'Segoe UI',Helvetica,Arial,sans-serif" font-size="12.5" fill="#e7ebf0" font-weight="500">Balances and margin</text>
+<rect x="236" y="1606" width="32.1" height="18" rx="4" fill="none" stroke="#4cc47e" stroke-width="1"/>
+<text x="252.05" y="1618.5" font-family="ui-monospace,SFMono-Regular,Menlo,Consolas,monospace" font-size="10.5" fill="#4cc47e" text-anchor="middle" font-weight="600">yes</text>
+<text x="276.1" y="1619" font-family="-apple-system,BlinkMacSystemFont,'Segoe UI',Helvetica,Arial,sans-serif" font-size="12.5" fill="#e7ebf0"></text>
+<rect x="590" y="1606" width="32.1" height="18" rx="4" fill="none" stroke="#4cc47e" stroke-width="1"/>
+<text x="606.05" y="1618.5" font-family="ui-monospace,SFMono-Regular,Menlo,Consolas,monospace" font-size="10.5" fill="#4cc47e" text-anchor="middle" font-weight="600">yes</text>
+<text x="630.1" y="1619" font-family="-apple-system,BlinkMacSystemFont,'Segoe UI',Helvetica,Arial,sans-serif" font-size="12.5" fill="#e7ebf0"></text>
+<path d="M1 1629H939" fill="none" stroke="#2f3742" stroke-width="1" stroke-linecap="round" stroke-linejoin="round"/>
+<text x="16" y="1648" font-family="-apple-system,BlinkMacSystemFont,'Segoe UI',Helvetica,Arial,sans-serif" font-size="12.5" fill="#e7ebf0" font-weight="500">Positions and P&amp;L</text>
+<rect x="236" y="1635" width="32.1" height="18" rx="4" fill="none" stroke="#4cc47e" stroke-width="1"/>
+<text x="252.05" y="1647.5" font-family="ui-monospace,SFMono-Regular,Menlo,Consolas,monospace" font-size="10.5" fill="#4cc47e" text-anchor="middle" font-weight="600">yes</text>
+<text x="276.1" y="1648" font-family="-apple-system,BlinkMacSystemFont,'Segoe UI',Helvetica,Arial,sans-serif" font-size="12.5" fill="#e7ebf0">with Greeks per position</text>
+<rect x="590" y="1635" width="32.1" height="18" rx="4" fill="none" stroke="#4cc47e" stroke-width="1"/>
+<text x="606.05" y="1647.5" font-family="ui-monospace,SFMono-Regular,Menlo,Consolas,monospace" font-size="10.5" fill="#4cc47e" text-anchor="middle" font-weight="600">yes</text>
+<text x="630.1" y="1648" font-family="-apple-system,BlinkMacSystemFont,'Segoe UI',Helvetica,Arial,sans-serif" font-size="12.5" fill="#e7ebf0">Greeks not documented</text>
+<path d="M1 1658H939" fill="none" stroke="#2f3742" stroke-width="1" stroke-linecap="round" stroke-linejoin="round"/>
+<text x="16" y="1677" font-family="-apple-system,BlinkMacSystemFont,'Segoe UI',Helvetica,Arial,sans-serif" font-size="12.5" fill="#e7ebf0" font-weight="500">Allocation breakdown</text>
+<rect x="236" y="1664" width="52.2" height="18" rx="4" fill="none" stroke="#e0a040" stroke-width="1"/>
+<text x="262.1" y="1676.5" font-family="ui-monospace,SFMono-Regular,Menlo,Consolas,monospace" font-size="10.5" fill="#e0a040" text-anchor="middle" font-weight="600">partly</text>
+<text x="296.2" y="1677" font-family="-apple-system,BlinkMacSystemFont,'Segoe UI',Helvetica,Arial,sans-serif" font-size="12.5" fill="#e7ebf0">risk grouped by underlying</text>
+<rect x="590" y="1664" width="32.1" height="18" rx="4" fill="none" stroke="#4cc47e" stroke-width="1"/>
+<text x="606.05" y="1676.5" font-family="ui-monospace,SFMono-Regular,Menlo,Consolas,monospace" font-size="10.5" fill="#4cc47e" text-anchor="middle" font-weight="600">yes</text>
+<text x="630.1" y="1677" font-family="-apple-system,BlinkMacSystemFont,'Segoe UI',Helvetica,Arial,sans-serif" font-size="12.5" fill="#e7ebf0"></text>
+<path d="M1 1687H939" fill="none" stroke="#2f3742" stroke-width="1" stroke-linecap="round" stroke-linejoin="round"/>
+<text x="16" y="1706" font-family="-apple-system,BlinkMacSystemFont,'Segoe UI',Helvetica,Arial,sans-serif" font-size="12.5" fill="#e7ebf0" font-weight="500">Open orders and fills</text>
+<rect x="236" y="1693" width="25.4" height="18" rx="4" fill="none" stroke="#2f3742" stroke-width="1"/>
+<text x="248.7" y="1705.5" font-family="ui-monospace,SFMono-Regular,Menlo,Consolas,monospace" font-size="10.5" fill="#98a2b1" text-anchor="middle" font-weight="600">no</text>
+<text x="269.4" y="1706" font-family="-apple-system,BlinkMacSystemFont,'Segoe UI',Helvetica,Arial,sans-serif" font-size="12.5" fill="#e7ebf0">not in the first version</text>
+<rect x="590" y="1693" width="32.1" height="18" rx="4" fill="none" stroke="#4cc47e" stroke-width="1"/>
+<text x="606.05" y="1705.5" font-family="ui-monospace,SFMono-Regular,Menlo,Consolas,monospace" font-size="10.5" fill="#4cc47e" text-anchor="middle" font-weight="600">yes</text>
+<text x="630.1" y="1706" font-family="-apple-system,BlinkMacSystemFont,'Segoe UI',Helvetica,Arial,sans-serif" font-size="12.5" fill="#e7ebf0"></text>
+<path d="M1 1716H939" fill="none" stroke="#2f3742" stroke-width="1" stroke-linecap="round" stroke-linejoin="round"/>
+<text x="16" y="1735" font-family="-apple-system,BlinkMacSystemFont,'Segoe UI',Helvetica,Arial,sans-serif" font-size="12.5" fill="#e7ebf0" font-weight="500">Order tickets</text>
+<rect x="236" y="1722" width="25.4" height="18" rx="4" fill="none" stroke="#2f3742" stroke-width="1"/>
+<text x="248.7" y="1734.5" font-family="ui-monospace,SFMono-Regular,Menlo,Consolas,monospace" font-size="10.5" fill="#98a2b1" text-anchor="middle" font-weight="600">no</text>
+<text x="269.4" y="1735" font-family="-apple-system,BlinkMacSystemFont,'Segoe UI',Helvetica,Arial,sans-serif" font-size="12.5" fill="#e7ebf0">locked read-only</text>
+<rect x="590" y="1722" width="52.2" height="18" rx="4" fill="none" stroke="#e0a040" stroke-width="1"/>
+<text x="616.1" y="1734.5" font-family="ui-monospace,SFMono-Regular,Menlo,Consolas,monospace" font-size="10.5" fill="#e0a040" text-anchor="middle" font-weight="600">drafts</text>
+<text x="650.2" y="1735" font-family="-apple-system,BlinkMacSystemFont,'Segoe UI',Helvetica,Arial,sans-serif" font-size="12.5" fill="#e7ebf0">you approve it before it is sent</text>
+<path d="M1 1745H939" fill="none" stroke="#2f3742" stroke-width="1" stroke-linecap="round" stroke-linejoin="round"/>
+<rect x="1" y="1745.5" width="938" height="23" rx="0" fill="#1f252e"/>
+<text x="16" y="1761" font-family="ui-monospace,SFMono-Regular,Menlo,Consolas,monospace" font-size="10.5" fill="#98a2b1" letter-spacing="0.6">MARKET DATA</text>
+<path d="M1 1769H939" fill="none" stroke="#2f3742" stroke-width="1" stroke-linecap="round" stroke-linejoin="round"/>
+<text x="16" y="1788" font-family="-apple-system,BlinkMacSystemFont,'Segoe UI',Helvetica,Arial,sans-serif" font-size="12.5" fill="#e7ebf0" font-weight="500">Contract lookup</text>
+<rect x="236" y="1775" width="32.1" height="18" rx="4" fill="none" stroke="#4cc47e" stroke-width="1"/>
+<text x="252.05" y="1787.5" font-family="ui-monospace,SFMono-Regular,Menlo,Consolas,monospace" font-size="10.5" fill="#4cc47e" text-anchor="middle" font-weight="600">yes</text>
+<text x="276.1" y="1788" font-family="-apple-system,BlinkMacSystemFont,'Segoe UI',Helvetica,Arial,sans-serif" font-size="12.5" fill="#e7ebf0">resolves futures roots and months</text>
+<rect x="590" y="1775" width="32.1" height="18" rx="4" fill="none" stroke="#4cc47e" stroke-width="1"/>
+<text x="606.05" y="1787.5" font-family="ui-monospace,SFMono-Regular,Menlo,Consolas,monospace" font-size="10.5" fill="#4cc47e" text-anchor="middle" font-weight="600">yes</text>
+<text x="630.1" y="1788" font-family="-apple-system,BlinkMacSystemFont,'Segoe UI',Helvetica,Arial,sans-serif" font-size="12.5" fill="#e7ebf0"></text>
+<path d="M1 1798H939" fill="none" stroke="#2f3742" stroke-width="1" stroke-linecap="round" stroke-linejoin="round"/>
+<text x="16" y="1817" font-family="-apple-system,BlinkMacSystemFont,'Segoe UI',Helvetica,Arial,sans-serif" font-size="12.5" fill="#e7ebf0" font-weight="500">Quotes</text>
+<rect x="236" y="1804" width="32.1" height="18" rx="4" fill="none" stroke="#4cc47e" stroke-width="1"/>
+<text x="252.05" y="1816.5" font-family="ui-monospace,SFMono-Regular,Menlo,Consolas,monospace" font-size="10.5" fill="#4cc47e" text-anchor="middle" font-weight="600">yes</text>
+<text x="276.1" y="1817" font-family="-apple-system,BlinkMacSystemFont,'Segoe UI',Helvetica,Arial,sans-serif" font-size="12.5" fill="#e7ebf0">labelled live or delayed</text>
+<rect x="590" y="1804" width="32.1" height="18" rx="4" fill="none" stroke="#4cc47e" stroke-width="1"/>
+<text x="606.05" y="1816.5" font-family="ui-monospace,SFMono-Regular,Menlo,Consolas,monospace" font-size="10.5" fill="#4cc47e" text-anchor="middle" font-weight="600">yes</text>
+<text x="630.1" y="1817" font-family="-apple-system,BlinkMacSystemFont,'Segoe UI',Helvetica,Arial,sans-serif" font-size="12.5" fill="#e7ebf0"></text>
+<path d="M1 1827H939" fill="none" stroke="#2f3742" stroke-width="1" stroke-linecap="round" stroke-linejoin="round"/>
+<text x="16" y="1846" font-family="-apple-system,BlinkMacSystemFont,'Segoe UI',Helvetica,Arial,sans-serif" font-size="12.5" fill="#e7ebf0" font-weight="500">Historical bars</text>
+<rect x="236" y="1833" width="32.1" height="18" rx="4" fill="none" stroke="#4cc47e" stroke-width="1"/>
+<text x="252.05" y="1845.5" font-family="ui-monospace,SFMono-Regular,Menlo,Consolas,monospace" font-size="10.5" fill="#4cc47e" text-anchor="middle" font-weight="600">yes</text>
+<text x="276.1" y="1846" font-family="-apple-system,BlinkMacSystemFont,'Segoe UI',Helvetica,Arial,sans-serif" font-size="12.5" fill="#e7ebf0">including IV history</text>
+<rect x="590" y="1833" width="32.1" height="18" rx="4" fill="none" stroke="#4cc47e" stroke-width="1"/>
+<text x="606.05" y="1845.5" font-family="ui-monospace,SFMono-Regular,Menlo,Consolas,monospace" font-size="10.5" fill="#4cc47e" text-anchor="middle" font-weight="600">yes</text>
+<text x="630.1" y="1846" font-family="-apple-system,BlinkMacSystemFont,'Segoe UI',Helvetica,Arial,sans-serif" font-size="12.5" fill="#e7ebf0"></text>
+<path d="M1 1856H939" fill="none" stroke="#2f3742" stroke-width="1" stroke-linecap="round" stroke-linejoin="round"/>
+<rect x="1" y="1856.5" width="938" height="23" rx="0" fill="#1f252e"/>
+<text x="16" y="1872" font-family="ui-monospace,SFMono-Regular,Menlo,Consolas,monospace" font-size="10.5" fill="#98a2b1" letter-spacing="0.6">OPTIONS AND RISK</text>
+<path d="M1 1880H939" fill="none" stroke="#2f3742" stroke-width="1" stroke-linecap="round" stroke-linejoin="round"/>
+<text x="16" y="1899" font-family="-apple-system,BlinkMacSystemFont,'Segoe UI',Helvetica,Arial,sans-serif" font-size="12.5" fill="#e7ebf0" font-weight="500">Option chains</text>
+<rect x="236" y="1886" width="32.1" height="18" rx="4" fill="none" stroke="#4cc47e" stroke-width="1"/>
+<text x="252.05" y="1898.5" font-family="ui-monospace,SFMono-Regular,Menlo,Consolas,monospace" font-size="10.5" fill="#4cc47e" text-anchor="middle" font-weight="600">yes</text>
+<text x="276.1" y="1899" font-family="-apple-system,BlinkMacSystemFont,'Segoe UI',Helvetica,Arial,sans-serif" font-size="12.5" fill="#e7ebf0">futures and stock options by series</text>
+<rect x="590" y="1886" width="79" height="18" rx="4" fill="none" stroke="#2f3742" stroke-width="1"/>
+<text x="629.5" y="1898.5" font-family="ui-monospace,SFMono-Regular,Menlo,Consolas,monospace" font-size="10.5" fill="#98a2b1" text-anchor="middle" font-weight="600">not listed</text>
+<text x="677" y="1899" font-family="-apple-system,BlinkMacSystemFont,'Segoe UI',Helvetica,Arial,sans-serif" font-size="12.5" fill="#e7ebf0"></text>
+<path d="M1 1909H939" fill="none" stroke="#2f3742" stroke-width="1" stroke-linecap="round" stroke-linejoin="round"/>
+<text x="16" y="1928" font-family="-apple-system,BlinkMacSystemFont,'Segoe UI',Helvetica,Arial,sans-serif" font-size="12.5" fill="#e7ebf0" font-weight="500">Option quotes with Greeks</text>
+<rect x="236" y="1915" width="32.1" height="18" rx="4" fill="none" stroke="#4cc47e" stroke-width="1"/>
+<text x="252.05" y="1927.5" font-family="ui-monospace,SFMono-Regular,Menlo,Consolas,monospace" font-size="10.5" fill="#4cc47e" text-anchor="middle" font-weight="600">yes</text>
+<text x="276.1" y="1928" font-family="-apple-system,BlinkMacSystemFont,'Segoe UI',Helvetica,Arial,sans-serif" font-size="12.5" fill="#e7ebf0">IV and Greeks per strike</text>
+<rect x="590" y="1915" width="79" height="18" rx="4" fill="none" stroke="#2f3742" stroke-width="1"/>
+<text x="629.5" y="1927.5" font-family="ui-monospace,SFMono-Regular,Menlo,Consolas,monospace" font-size="10.5" fill="#98a2b1" text-anchor="middle" font-weight="600">not listed</text>
+<text x="677" y="1928" font-family="-apple-system,BlinkMacSystemFont,'Segoe UI',Helvetica,Arial,sans-serif" font-size="12.5" fill="#e7ebf0"></text>
+<path d="M1 1938H939" fill="none" stroke="#2f3742" stroke-width="1" stroke-linecap="round" stroke-linejoin="round"/>
+<text x="16" y="1957" font-family="-apple-system,BlinkMacSystemFont,'Segoe UI',Helvetica,Arial,sans-serif" font-size="12.5" fill="#e7ebf0" font-weight="500">Net Greeks for the book</text>
+<rect x="236" y="1944" width="32.1" height="18" rx="4" fill="none" stroke="#4cc47e" stroke-width="1"/>
+<text x="252.05" y="1956.5" font-family="ui-monospace,SFMono-Regular,Menlo,Consolas,monospace" font-size="10.5" fill="#4cc47e" text-anchor="middle" font-weight="600">yes</text>
+<text x="276.1" y="1957" font-family="-apple-system,BlinkMacSystemFont,'Segoe UI',Helvetica,Arial,sans-serif" font-size="12.5" fill="#e7ebf0">in contracts and dollars</text>
+<rect x="590" y="1944" width="25.4" height="18" rx="4" fill="none" stroke="#2f3742" stroke-width="1"/>
+<text x="602.7" y="1956.5" font-family="ui-monospace,SFMono-Regular,Menlo,Consolas,monospace" font-size="10.5" fill="#98a2b1" text-anchor="middle" font-weight="600">no</text>
+<text x="623.4" y="1957" font-family="-apple-system,BlinkMacSystemFont,'Segoe UI',Helvetica,Arial,sans-serif" font-size="12.5" fill="#e7ebf0"></text>
+<path d="M1 1967H939" fill="none" stroke="#2f3742" stroke-width="1" stroke-linecap="round" stroke-linejoin="round"/>
+<text x="16" y="1986" font-family="-apple-system,BlinkMacSystemFont,'Segoe UI',Helvetica,Arial,sans-serif" font-size="12.5" fill="#e7ebf0" font-weight="500">Greeks when data is delayed</text>
+<rect x="236" y="1973" width="32.1" height="18" rx="4" fill="none" stroke="#4cc47e" stroke-width="1"/>
+<text x="252.05" y="1985.5" font-family="ui-monospace,SFMono-Regular,Menlo,Consolas,monospace" font-size="10.5" fill="#4cc47e" text-anchor="middle" font-weight="600">yes</text>
+<text x="276.1" y="1986" font-family="-apple-system,BlinkMacSystemFont,'Segoe UI',Helvetica,Arial,sans-serif" font-size="12.5" fill="#e7ebf0">computed locally</text>
+<rect x="590" y="1973" width="25.4" height="18" rx="4" fill="none" stroke="#2f3742" stroke-width="1"/>
+<text x="602.7" y="1985.5" font-family="ui-monospace,SFMono-Regular,Menlo,Consolas,monospace" font-size="10.5" fill="#98a2b1" text-anchor="middle" font-weight="600">no</text>
+<text x="623.4" y="1986" font-family="-apple-system,BlinkMacSystemFont,'Segoe UI',Helvetica,Arial,sans-serif" font-size="12.5" fill="#e7ebf0"></text>
+<text x="0" y="2016" font-family="-apple-system,BlinkMacSystemFont,'Segoe UI',Helvetica,Arial,sans-serif" font-size="11.5" fill="#98a2b1">&quot;Not listed&quot; means IBKR does not document it, not that it was tested and found missing. Sources are linked below the image.</text>
+<rect x="0.5" y="2045" width="463" height="118" rx="10" fill="#171c23" stroke="#2f3742" stroke-width="1"/>
+<text x="20" y="2075" font-family="-apple-system,BlinkMacSystemFont,'Segoe UI',Helvetica,Arial,sans-serif" font-size="14" fill="#e7ebf0" font-weight="600">Use the IBKR connector for</text>
+<circle cx="25" cy="2097" r="2" fill="#98a2b1"/>
+<text x="36" y="2101" font-family="-apple-system,BlinkMacSystemFont,'Segoe UI',Helvetica,Arial,sans-serif" font-size="12.5" fill="#e7ebf0">Balances, allocation, open orders and fills</text>
+<circle cx="25" cy="2118" r="2" fill="#98a2b1"/>
+<text x="36" y="2122" font-family="-apple-system,BlinkMacSystemFont,'Segoe UI',Helvetica,Arial,sans-serif" font-size="12.5" fill="#e7ebf0">Drafting a trade ticket to approve in TWS</text>
+<circle cx="25" cy="2139" r="2" fill="#98a2b1"/>
+<text x="36" y="2143" font-family="-apple-system,BlinkMacSystemFont,'Segoe UI',Helvetica,Arial,sans-serif" font-size="12.5" fill="#e7ebf0">Checking the account from a phone or the web</text>
+<rect x="476.5" y="2045" width="463" height="118" rx="10" fill="#171c23" stroke="#2f3742" stroke-width="1"/>
+<text x="496" y="2075" font-family="-apple-system,BlinkMacSystemFont,'Segoe UI',Helvetica,Arial,sans-serif" font-size="14" fill="#e7ebf0" font-weight="600">Use ngv-tws-mcp for</text>
+<circle cx="501" cy="2097" r="2" fill="#98a2b1"/>
+<text x="512" y="2101" font-family="-apple-system,BlinkMacSystemFont,'Segoe UI',Helvetica,Arial,sans-serif" font-size="12.5" fill="#e7ebf0">Futures and stock option chains and strikes</text>
+<circle cx="501" cy="2118" r="2" fill="#98a2b1"/>
+<text x="512" y="2122" font-family="-apple-system,BlinkMacSystemFont,'Segoe UI',Helvetica,Arial,sans-serif" font-size="12.5" fill="#e7ebf0">Greeks per contract and net risk across the book</text>
+<circle cx="501" cy="2139" r="2" fill="#98a2b1"/>
+<text x="512" y="2143" font-family="-apple-system,BlinkMacSystemFont,'Segoe UI',Helvetica,Arial,sans-serif" font-size="12.5" fill="#e7ebf0">Paper-account testing and tools you shape yourself</text>
+</g>
+</svg>
