@@ -41,3 +41,13 @@ API" ticked from 2026-12-09 evening.
 - Weekly option trading class names for MES and CL.
 - Snapshot behaviour when a market is fully closed (weekend).
 - Parity against the hosted IBKR connector: deferred until it is authenticated.
+
+## Deferred
+
+- **`replaceFA` is outside the order lock.** It writes financial-advisor
+  configuration (account groups and allocation profiles) and exists on both
+  `IB` and `IB.client` in `ib_async` 3.1.0. The lock in `connection.py` blocks
+  the eight order methods only. No tool calls it, it only acts on an advisor
+  account, and whether TWS "Read-Only API" refuses it is untested. Blocking it
+  means two names in the lock lists, one line in `tests/test_readonly.py`, and
+  the same line in the build brief. Deferred by Weston on 2026-12-09.
