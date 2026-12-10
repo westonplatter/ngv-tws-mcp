@@ -8,6 +8,7 @@ from mcp.server.mcpserver import MCPServer
 from mcp.server.mcpserver.exceptions import ToolError
 from mcp.types import ToolAnnotations
 
+from ngv_tws_mcp import account as accounts
 from ngv_tws_mcp import contracts, marketdata
 from ngv_tws_mcp.config import Settings
 from ngv_tws_mcp.connection import Connection
@@ -31,7 +32,7 @@ async def answer(work: Awaitable[T], what: str) -> T:
         return await asyncio.wait_for(work, seconds)
     except TimeoutError as exc:
         raise ToolError(f"TWS did not answer the {what} request within {seconds:g} seconds. Check that TWS is logged in and has no open dialog.") from exc
-    except contracts.ContractError as exc:
+    except (contracts.ContractError, accounts.AccountError) as exc:
         raise ToolError(str(exc)) from exc
 
 
@@ -45,6 +46,16 @@ async def get_connection_status() -> dict[str, Any]:
     except Exception as exc:  # noqa: BLE001 - report any connect failure to Claude as text
         return {**status, "connected": False, "accounts": [], "error": f"Cannot connect to TWS at {s.host}:{s.port}: {exc!r}"}
     return {**status, "connected": True, "accounts": list(ib.managedAccounts())}
+
+
+@mcp.tool(annotations=READ_ONLY)
+async def get_account_summary(account: str | None = None) -> dict[str, Any]:
+    """Account health in the base currency: net liquidation, initial and maintenance margin, excess liquidity, available funds, buying power, realized and unrealized P&L.
+
+    account: account id; needed only when TWS manages more than one account and TWS_ACCOUNT is not set.
+    """
+    ib = await conn.get()
+    return await answer(accounts.account_summary(ib, account, conn.settings.account), "account summary")
 
 
 @mcp.tool(annotations=READ_ONLY)

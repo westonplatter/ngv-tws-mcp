@@ -4,7 +4,7 @@ import asyncio
 from datetime import UTC, datetime
 from typing import Any
 
-from ib_async import Contract, ContractDetails, Ticker
+from ib_async import AccountValue, Contract, ContractDetails, Ticker
 
 ACCOUNT = "U1234567"
 
@@ -78,6 +78,7 @@ class FakeIB:
         self._connected = False
         self.order_calls: list[str] = []
         self.requests: list[Contract] = []
+        self.accounts: list[str] = [ACCOUNT]
         self.hang: set[str] = set()  # method names that never answer, like TWS with no error code
 
     async def connectAsync(self, host: str, port: int, **kwargs: Any) -> "FakeIB":
@@ -95,7 +96,12 @@ class FakeIB:
         self.market_data_type = kind
 
     def managedAccounts(self) -> list[str]:
-        return [ACCOUNT]
+        return list(self.accounts)
+
+    async def accountSummaryAsync(self, account: str = "") -> list[AccountValue]:
+        await self._maybe_hang("accountSummaryAsync")
+        # Like ib_async: an account argument keeps only that account's rows, dropping the "All" ledger rows.
+        return [row for row in ACCOUNT_SUMMARY if not account or row.account == account]
 
     async def _maybe_hang(self, name: str) -> None:
         if name in self.hang:
@@ -146,3 +152,29 @@ TICKERS: dict[str, Ticker] = {
     "SPX": Ticker(last=7258.07, close=7257.08, marketDataType=3, time=_AT),
     "ESZ6": Ticker(bid=float("nan"), ask=-1.0, last=float("nan"), close=7264.0, marketDataType=1, time=_AT),
 }
+
+
+def _av(tag: str, value: str, currency: str = "USD", account: str = ACCOUNT) -> AccountValue:
+    return AccountValue(account=account, tag=tag, value=value, currency=currency, modelCode="")
+
+
+# Account summary rows in the shape paper TWS sent on 2026-12-09: summary tags carry the
+# account id; "$LEDGER-" rows carry account "All", once per currency and once as BASE;
+# some values are text. The numbers are made up.
+ACCOUNT_SUMMARY: list[AccountValue] = [
+    _av("AccountType", "INDIVIDUAL", ""),
+    _av("Cushion", "0.95", ""),
+    _av("NetLiquidation", "1000000.00"),
+    _av("InitMarginReq", "30000.00"),
+    _av("MaintMarginReq", "25000.00"),
+    _av("ExcessLiquidity", "975000.00"),
+    _av("AvailableFunds", "970000.00"),
+    _av("BuyingPower", "3880000.00"),
+    _av("TotalCashValue", "990000.00"),
+    _av("$LEDGER-Currency", "USD", "USD", "All"),
+    _av("$LEDGER-UnrealizedPnL", "-111.00", "USD", "All"),
+    _av("$LEDGER-RealizedPnL", "11.00", "USD", "All"),
+    _av("$LEDGER-Currency", "BASE", "BASE", "All"),
+    _av("$LEDGER-UnrealizedPnL", "-250.50", "BASE", "All"),
+    _av("$LEDGER-RealizedPnL", "40.25", "BASE", "All"),
+]

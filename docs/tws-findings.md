@@ -35,6 +35,16 @@ API" ticked from 2026-12-09 evening.
 | 2026-12-09 | `reqTickersAsync` answered in 0.0 to 1.1 s for a future, a stock and an index, in the evening session.                                          | One snapshot per call; no streaming needed for prices.             |
 | 2026-12-09 | An index has last and close but no bid, ask or volume. Missing fields are `None` in `ib_async` 3.1.0.                                           | Missing values are null (`None`, NaN and -1 all count as missing). |
 
+## Account summary
+
+| Date       | Finding                                                                                                                                                                     | What the code does                                                                                                       |
+| ---------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------ |
+| 2026-12-09 | `accountSummaryAsync` returned 74 rows in 0.1 s: about 24 summary tags carrying the account id, and "$LEDGER-" rows with account "All", once per currency and once as BASE. | `account.py` reads six summary tags and two ledger tags.                                                                 |
+| 2026-12-09 | Realized and unrealized P&L are not summary tags; they exist only as `$LEDGER-UnrealizedPnL` and `$LEDGER-RealizedPnL`.                                                     | P&L is read from the BASE ledger rows.                                                                                   |
+| 2026-12-09 | Passing an account to `accountSummaryAsync` makes `ib_async` drop the "All" ledger rows, so P&L came back empty. An unknown account returns no rows and no error.           | The request is sent with no account and filtered in `account.py`; an unknown account is a readable error.                |
+| 2026-12-09 | A second call answered in 0.000 s: `ib_async` keeps one subscription and serves its cache.                                                                                  | The result carries a note that values refresh about every three minutes (IBKR's documented interval, not measured here). |
+| 2026-12-09 | Not checked: more than one managed account, so whether ledger rows are per account is unknown.                                                                              | With several accounts the result says P&L covers all of them.                                                            |
+
 ## Not checked yet
 
 - Whether model Greeks arrive on an option snapshot, or need a short stream.
