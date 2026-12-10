@@ -30,7 +30,7 @@ In the brief's build order.
 | `get_connection_status` | yes    | yes   | yes    | yes     | [#6](https://github.com/westonplatter/ngv-tws-mcp/pull/6) | No error test through MCP yet                         |
 | `search_contracts`      | yes    | yes   | yes    | yes     | [#6](https://github.com/westonplatter/ngv-tws-mcp/pull/6) |                                                       |
 | `get_price_snapshot`    | yes    | yes   | yes    | yes     | [#6](https://github.com/westonplatter/ngv-tws-mcp/pull/6) | Probed in the evening session only                    |
-| `get_account_summary`   | yes    | yes   | yes    | yes     | pending                                                   | Realized and unrealized P&L come from the ledger rows |
+| `get_account_summary`   | yes    | yes   | yes    | yes     | [#7](https://github.com/westonplatter/ngv-tws-mcp/pull/7) | Realized and unrealized P&L come from the ledger rows |
 | `get_account_balances`  | no     | no    | no     | no      |                                                           | Next                                                  |
 | `get_price_history`     | no     | no    | no     | no      |                                                           |                                                       |
 | `get_option_chain`      | no     | no    | no     | no      |                                                           |                                                       |
