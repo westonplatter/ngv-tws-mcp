@@ -25,18 +25,18 @@ commit. A pass starts with `uv run python scripts/probe.py preflight`.
 
 In the brief's build order.
 
-| Tool                    | Probed | Coded | Tested | Via MCP | PR      | Notes                                               |
-| ----------------------- | ------ | ----- | ------ | ------- | ------- | --------------------------------------------------- |
-| `get_connection_status` | yes    | yes   | yes    | yes     | pending | No error test through MCP yet                       |
-| `search_contracts`      | yes    | yes   | yes    | yes     | pending |                                                     |
-| `get_price_snapshot`    | yes    | yes   | yes    | yes     | pending | Probed in the evening session only                  |
-| `get_account_summary`   | partly | no    | no     | no      |         | Next. The request answers on paper as of 2026-12-09 |
-| `get_account_balances`  | no     | no    | no     | no      |         |                                                     |
-| `get_price_history`     | no     | no    | no     | no      |         |                                                     |
-| `get_option_chain`      | no     | no    | no     | no      |         |                                                     |
-| `get_option_quotes`     | no     | no    | no     | no      |         | Settles whether Greeks arrive on a snapshot         |
-| `get_account_positions` | partly | no    | no     | no      |         | Needs `greeks.py`. The positions request answers    |
-| `get_portfolio_risk`    | no     | no    | no     | no      |         | Needs `greeks.py`                                   |
+| Tool                    | Probed | Coded | Tested | Via MCP | PR                                                        | Notes                                               |
+| ----------------------- | ------ | ----- | ------ | ------- | --------------------------------------------------------- | --------------------------------------------------- |
+| `get_connection_status` | yes    | yes   | yes    | yes     | [#6](https://github.com/westonplatter/ngv-tws-mcp/pull/6) | No error test through MCP yet                       |
+| `search_contracts`      | yes    | yes   | yes    | yes     | [#6](https://github.com/westonplatter/ngv-tws-mcp/pull/6) |                                                     |
+| `get_price_snapshot`    | yes    | yes   | yes    | yes     | [#6](https://github.com/westonplatter/ngv-tws-mcp/pull/6) | Probed in the evening session only                  |
+| `get_account_summary`   | partly | no    | no     | no      |                                                           | Next. The request answers on paper as of 2026-12-09 |
+| `get_account_balances`  | no     | no    | no     | no      |                                                           |                                                     |
+| `get_price_history`     | no     | no    | no     | no      |                                                           |                                                     |
+| `get_option_chain`      | no     | no    | no     | no      |                                                           |                                                     |
+| `get_option_quotes`     | no     | no    | no     | no      |                                                           | Settles whether Greeks arrive on a snapshot         |
+| `get_account_positions` | partly | no    | no     | no      |                                                           | Needs `greeks.py`. The positions request answers    |
+| `get_portfolio_risk`    | no     | no    | no     | no      |                                                           | Needs `greeks.py`                                   |
 
 ## Supporting pieces
 
