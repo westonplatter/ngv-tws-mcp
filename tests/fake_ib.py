@@ -1,0 +1,148 @@
+"""Fake TWS: records how it is called and returns canned, anonymized data."""
+
+import asyncio
+from datetime import UTC, datetime
+from typing import Any
+
+from ib_async import Contract, ContractDetails, Ticker
+
+ACCOUNT = "U1234567"
+
+
+def _fut(sym: str, exch: str, local: str, month: str, last: str, mult: str, con_id: int, tc: str | None = None) -> ContractDetails:
+    c = Contract(secType="FUT", symbol=sym, exchange=exch, localSymbol=local, lastTradeDateOrContractMonth=last, multiplier=mult, currency="USD", conId=con_id)
+    c.tradingClass = tc or sym
+    return ContractDetails(contract=c, contractMonth=month, longName=f"{sym} future")
+
+
+def _stk(sym: str, exch: str, prim: str, cur: str, con_id: int) -> ContractDetails:
+    c = Contract(secType="STK", symbol=sym, exchange=exch, primaryExchange=prim, currency=cur, localSymbol=sym, tradingClass=sym, conId=con_id)
+    return ContractDetails(contract=c, longName=f"{sym} stock")
+
+
+# Canned contract details keyed by (secType, symbol, exchange). Dates are fixed so tests
+# pass "today" explicitly; conIds are anonymized. Order is deliberately unsorted, like TWS.
+CONTRACT_DETAILS: dict[tuple[str, str, str], list[ContractDetails]] = {
+    ("FUT", "MES", "CME"): [
+        _fut("MES", "CME", "MESH7", "202703", "20270319", "5", 400000003),
+        _fut("MES", "CME", "MESZ6", "202612", "20261218", "5", 400000002),
+        _fut("MES", "CME", "MESU6", "202609", "20260918", "5", 400000001),  # expired relative to TODAY
+    ],
+    ("FUT", "ES", "CME"): [
+        _fut("ES", "CME", "ESH7", "202703", "20270319", "50", 400000005),
+        _fut("ES", "CME", "ESZ6", "202612", "20261218", "50", 400000004),
+    ],
+    ("FUT", "CL", "NYMEX"): [
+        _fut("CL", "NYMEX", "CLG7", "202702", "20270120", "1000", 400000007),
+        _fut("CL", "NYMEX", "CLF7", "202701", "20261221", "1000", 400000006),
+    ],
+    ("FUT", "NG", "NYMEX"): [_fut("NG", "NYMEX", "NGF27", "202701", "20261228", "10000", 400000008)],
+    ("FUT", "SI", "COMEX"): [
+        _fut("SI", "COMEX", "SILZ6", "202612", "20261229", "1000", 400000010, tc="SIL"),
+        _fut("SI", "COMEX", "SIZ6", "202612", "20261229", "5000", 400000009),
+    ],
+    ("FUT", "EUR", "CME"): [_fut("EUR", "CME", "6EZ6", "202612", "20261214", "125000", 123456789, tc="6E")],
+    ("FUT", "XYZ", "CME"): [_fut("XYZ", "CME", "XYZZ6", "202612", "20261218", "10", 234567890)],
+    ("STK", "AAPL", "SMART"): [_stk("AAPL", "SMART", "NASDAQ", "USD", 345678901)],
+    ("STK", "DUAL", "SMART"): [_stk("DUAL", "SMART", "NYSE", "USD", 111111111), _stk("DUAL", "SMART", "TSE", "USD", 222222222)],
+    ("IND", "SPX", "CBOE"): [ContractDetails(contract=Contract(secType="IND", symbol="SPX", exchange="CBOE", currency="USD", conId=333333333))],
+}
+
+
+class FakeClient:
+    """Stands in for ib_async's low-level Client. Order methods exist so the lock can replace them."""
+
+    def __init__(self) -> None:
+        self.calls: list[str] = []
+
+    def placeOrder(self, *_a: Any, **_k: Any) -> None:
+        self.calls.append("placeOrder")
+
+    def cancelOrder(self, *_a: Any, **_k: Any) -> None:
+        self.calls.append("cancelOrder")
+
+    def reqGlobalCancel(self, *_a: Any, **_k: Any) -> None:
+        self.calls.append("reqGlobalCancel")
+
+    def exerciseOptions(self, *_a: Any, **_k: Any) -> None:
+        self.calls.append("exerciseOptions")
+
+
+class FakeIB:
+    """Minimal IB double. Extend with canned data as tools land."""
+
+    def __init__(self) -> None:
+        self.client = FakeClient()
+        self.connect_args: dict[str, Any] | None = None
+        self.market_data_type: int | None = None
+        self._connected = False
+        self.order_calls: list[str] = []
+        self.requests: list[Contract] = []
+        self.hang: set[str] = set()  # method names that never answer, like TWS with no error code
+
+    async def connectAsync(self, host: str, port: int, **kwargs: Any) -> "FakeIB":
+        self.connect_args = {"host": host, "port": port, **kwargs}
+        self._connected = True
+        return self
+
+    def isConnected(self) -> bool:
+        return self._connected
+
+    def disconnect(self) -> None:
+        self._connected = False
+
+    def reqMarketDataType(self, kind: int) -> None:
+        self.market_data_type = kind
+
+    def managedAccounts(self) -> list[str]:
+        return [ACCOUNT]
+
+    async def _maybe_hang(self, name: str) -> None:
+        if name in self.hang:
+            await asyncio.Event().wait()
+
+    async def reqTickersAsync(self, *wanted: Contract) -> list[Ticker]:
+        await self._maybe_hang("reqTickersAsync")
+        return [TICKERS.get(c.localSymbol or c.symbol, Ticker(contract=c)) for c in wanted]
+
+    async def reqContractDetailsAsync(self, contract: Contract) -> list[ContractDetails]:
+        await self._maybe_hang("reqContractDetailsAsync")
+        self.requests.append(contract)
+        return list(CONTRACT_DETAILS.get((contract.secType, contract.symbol, contract.exchange), []))
+
+    # Order methods, present so make_read_only has something to replace.
+    def placeOrder(self, *_a: Any, **_k: Any) -> None:
+        self.order_calls.append("placeOrder")
+
+    def cancelOrder(self, *_a: Any, **_k: Any) -> None:
+        self.order_calls.append("cancelOrder")
+
+    def reqGlobalCancel(self, *_a: Any, **_k: Any) -> None:
+        self.order_calls.append("reqGlobalCancel")
+
+    def whatIfOrder(self, *_a: Any, **_k: Any) -> None:
+        self.order_calls.append("whatIfOrder")
+
+    async def whatIfOrderAsync(self, *_a: Any, **_k: Any) -> None:
+        self.order_calls.append("whatIfOrderAsync")
+
+    def bracketOrder(self, *_a: Any, **_k: Any) -> None:
+        self.order_calls.append("bracketOrder")
+
+    def oneCancelsAll(self, *_a: Any, **_k: Any) -> None:
+        self.order_calls.append("oneCancelsAll")
+
+    def exerciseOptions(self, *_a: Any, **_k: Any) -> None:
+        self.order_calls.append("exerciseOptions")
+
+
+# Snapshot tickers keyed by local symbol (or symbol). Shapes copied from paper TWS 2026-12-09:
+# asked for live data, TWS served MES and SPX delayed (type 3) and AAPL live (type 1);
+# an index has no bid, ask or volume; a contract with no data comes back all None.
+_AT = datetime(2026, 12, 10, 2, 39, 47, tzinfo=UTC)
+TICKERS: dict[str, Ticker] = {
+    "MESZ6": Ticker(bid=7206.25, ask=7206.5, last=7206.25, close=7264.25, volume=225211.0, marketDataType=3, time=_AT),
+    "AAPL": Ticker(bid=348.2, ask=348.94, last=348.57, close=352.27, volume=74288.0, marketDataType=1, time=_AT),
+    "SPX": Ticker(last=7258.07, close=7257.08, marketDataType=3, time=_AT),
+    "ESZ6": Ticker(bid=float("nan"), ask=-1.0, last=float("nan"), close=7264.0, marketDataType=1, time=_AT),
+}

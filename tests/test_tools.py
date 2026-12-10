@@ -1,0 +1,56 @@
+"""Tools called through the MCP SDK's in-memory client against the fake."""
+
+import json
+from typing import Any
+
+from mcp import Client
+
+from ngv_tws_mcp import server
+from tests.fake_ib import ACCOUNT, FakeIB
+
+
+async def call(name: str, args: dict[str, Any] | None = None) -> tuple[bool, Any]:
+    async with Client(server.mcp) as client:
+        result = await client.call_tool(name, args or {})
+    text = result.content[0].text  # type: ignore[union-attr]
+    return result.is_error, (text if result.is_error else json.loads(text))
+
+
+async def test_get_connection_status(wired: FakeIB) -> None:
+    is_error, out = await call("get_connection_status")
+    assert not is_error
+    assert out["connected"] is True and out["accounts"] == [ACCOUNT]
+    assert wired.connect_args is not None and wired.connect_args["readonly"] is True
+
+
+async def test_search_contracts_future(wired: FakeIB) -> None:
+    is_error, out = await call("search_contracts", {"symbol": "/mes"})
+    assert not is_error
+    assert out["symbol"] == "MES" and out["count"] == 2
+    first = out["contracts"][0]
+    assert first["local_symbol"] == "MESZ6" and first["multiplier"] == 5.0 and isinstance(first["con_id"], int)
+
+
+async def test_search_contracts_error_is_readable(wired: FakeIB) -> None:
+    is_error, text = await call("search_contracts", {"symbol": "XYZ", "sec_type": "FUT"})
+    assert is_error and "not in the futures table" in text
+
+
+async def test_search_contracts_times_out_readably(wired: FakeIB) -> None:
+    wired.hang.add("reqContractDetailsAsync")
+    is_error, text = await call("search_contracts", {"symbol": "MES"})
+    assert is_error and "did not answer the contract search request" in text
+
+
+async def test_get_price_snapshot_future(wired: FakeIB) -> None:
+    is_error, out = await call("get_price_snapshot", {"symbol": "MES"})
+    assert not is_error
+    assert out["local_symbol"] == "MESZ6" and out["multiplier"] == 5.0
+    assert out["bid"] == 7206.25 and out["mid"] == 7206.375 and out["change"] == -58.0
+    assert out["data"] == "delayed"  # served delayed although the session asked for live
+
+
+async def test_get_price_snapshot_times_out_readably(wired: FakeIB) -> None:
+    wired.hang.add("reqTickersAsync")
+    is_error, text = await call("get_price_snapshot", {"symbol": "AAPL"})
+    assert is_error and "did not answer the price snapshot request within 0.05 seconds" in text
