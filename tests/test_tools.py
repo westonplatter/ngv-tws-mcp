@@ -54,3 +54,21 @@ async def test_get_price_snapshot_times_out_readably(wired: FakeIB) -> None:
     wired.hang.add("reqTickersAsync")
     is_error, text = await call("get_price_snapshot", {"symbol": "AAPL"})
     assert is_error and "did not answer the price snapshot request within 0.05 seconds" in text
+
+
+async def test_get_account_summary(wired: FakeIB) -> None:
+    is_error, out = await call("get_account_summary")
+    assert not is_error
+    assert out["account"] == ACCOUNT and out["currency"] == "USD"
+    assert out["net_liquidation"] == 1000000.0 and out["unrealized_pnl"] == -250.5
+
+
+async def test_get_account_summary_unknown_account_is_readable(wired: FakeIB) -> None:
+    is_error, text = await call("get_account_summary", {"account": "U9999999"})
+    assert is_error and "TWS does not manage account U9999999" in text
+
+
+async def test_get_account_summary_times_out_readably(wired: FakeIB) -> None:
+    wired.hang.add("accountSummaryAsync")
+    is_error, text = await call("get_account_summary")
+    assert is_error and "did not answer the account summary request" in text
