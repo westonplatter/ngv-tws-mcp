@@ -63,17 +63,19 @@ Order confirmed by Weston on 2026-12-13: after `get_account_balances` and
   a stream takes. Live and delayed, market open and closed.
 - Whether open interest (generic tick 101) arrives on a stream.
 
-**Carried over from the option chain code in `ngv-dagster`**
+**Rules for the computed Greeks**
 
-| Lesson from the ETL code                                                                  | Effect here                                                     |
-| ----------------------------------------------------------------------------------------- | --------------------------------------------------------------- |
-| A secant implied-volatility solve diverged on about 30% of CL quotes above 50% volatility | `greeks.py` uses a bracketed solve                              |
-| A mid at or under discounted intrinsic has no implied volatility                          | Null Greeks with the reason, as the brief asks                  |
-| Quotes with a zero bid or ask are dropped before the mid is taken                         | Same rule for the computed fallback                             |
-| Its vega is per 1.00 of volatility; its theta is per calendar day                         | Vega is divided by 100 here to match TWS; theta already matches |
-| It needs numpy and scipy                                                                  | `greeks.py` is rewritten in plain Python; no new dependency     |
-| Years to expiry run to the expiry timestamp, over 365                                     | Same, if TWS gives the expiry time; otherwise question 5        |
-| The CL settles layer holds settle, IV and Greeks for every strike                         | A ready reference for a parity check; question 6                |
+The server stands alone: TWS is its only data source, and it depends on no
+other data vendor or repository. These rules are settled before the pass.
+
+| Rule                                                                      | Why                                                             |
+| ------------------------------------------------------------------------- | --------------------------------------------------------------- |
+| Implied volatility comes from a bracketed solve                           | An open solve such as secant diverges on high-volatility quotes |
+| A mid at or under discounted intrinsic gives null Greeks, with the reason | No volatility prices it; the brief forbids invented numbers     |
+| A zero bid or ask means no mid                                            | A one-sided quote is not a price                                |
+| Vega is per volatility point and theta per calendar day                   | The units TWS uses, so both sources read alike                  |
+| `greeks.py` is plain Python                                               | No new dependency                                               |
+| Years to expiry run to the expiry timestamp, over 365                     | If TWS gives the expiry time; otherwise question 5              |
 
 **Questions for Weston**
 
@@ -85,12 +87,11 @@ Weston says otherwise before step 3.
 | 1   | How do probe results come back: pasted into the cloud session, or a Claude session on the Mac?        | Pasted                                                                                |
 | 2   | `get_option_chain` on a future with `month` omitted: the front future only, or walk later months too? | Walk forward until `max_expiries` is filled, if the probe shows chains are per future |
 | 3   | `trading_class` omitted: every class, or the monthly class only?                                      | Every class, nearest expiry first, each row naming its class                          |
-| 4   | Risk-free rate for computed Greeks: keep `TWS_RATE` at 0.04?                                          | Keep 0.04; it is also the ETL's fallback rate                                         |
+| 4   | Risk-free rate for computed Greeks: keep `TWS_RATE` at 0.04?                                          | Keep 0.04, stated in the README                                                       |
 | 5   | Expiry time when TWS gives none                                                                       | 16:00 New York on the expiry date, labelled approximate                               |
-| 6   | Parity check of CL quotes against the `ngv-dagster` settles layer: wanted, and where does it run?     | A one-off script on the Mac after the close; not in CI                                |
-| 7   | Open interest in `get_option_quotes`; the brief does not list it                                      | Leave out of v1                                                                       |
-| 8   | Largest request `get_option_quotes` accepts in one call                                               | 40 contracts, a readable error beyond                                                 |
-| 9   | A stock option position on the paper account, for the positions and risk passes                       | Add one AAPL option before those passes                                               |
+| 6   | Open interest in `get_option_quotes`; the brief does not list it                                      | Leave out of v1                                                                       |
+| 7   | Largest request `get_option_quotes` accepts in one call                                               | 40 contracts, a readable error beyond                                                 |
+| 8   | A stock option position on the paper account, for the positions and risk passes                       | Add one AAPL option before those passes                                               |
 
 ## Tools
 
