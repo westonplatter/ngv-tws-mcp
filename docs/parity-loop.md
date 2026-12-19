@@ -153,12 +153,13 @@ Call both tools with the same input and go field by field.
 
 ## 7. Record
 
-| Where                               | What                                                                  |
-| ----------------------------------- | --------------------------------------------------------------------- |
-| [tws-findings.md](tws-findings.md)  | A table of IBKR's fields beside ours with the outcome of each         |
-| [status.md](status.md)              | The tool's row, and anything unproven under "Open and deferred"       |
-| The pull request                    | What matches, what was added, and what rests on how many observations |
-| The table in section 1 of this file | The tool's state                                                      |
+| Where                               | What                                                                         |
+| ----------------------------------- | ---------------------------------------------------------------------------- |
+| [tws-findings.md](tws-findings.md)  | A table of IBKR's fields beside ours with the outcome of each                |
+| [status.md](status.md)              | The tool's row, and anything unproven under "Open and deferred"              |
+| The pull request                    | What matches, what was added, and what rests on how many observations        |
+| The table in section 1 of this file | The tool's state                                                             |
+| `scripts/capability_map_svg.py`     | Add the tool to `BUILT` and re-run it, so the README image shows it as built |
 
 Say plainly what was not verified. "Matches on one comparison" is a finding;
 "matches" alone is a claim.

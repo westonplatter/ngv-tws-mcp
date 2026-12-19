@@ -1,6 +1,6 @@
 <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1180 4116" width="1180" height="4116" role="img" aria-label="ngv-tws-mcp capability map">
 <rect width="1180" height="4116" fill="#f5f6f8"/>
-<text x="50.0" y="48.0" font-family="ui-monospace,SFMono-Regular,Menlo,Consolas,'Liberation Mono',monospace" font-size="12" font-weight="400" fill="#5b6573" letter-spacing="1">SPEC V1 · READ-ONLY · LOCAL TO YOUR MAC · 4 OF 10 TOOLS BUILT</text>
+<text x="50.0" y="48.0" font-family="ui-monospace,SFMono-Regular,Menlo,Consolas,'Liberation Mono',monospace" font-size="12" font-weight="400" fill="#5b6573" letter-spacing="1">SPEC V1 · READ-ONLY · LOCAL TO YOUR MAC · 5 OF 10 TOOLS BUILT</text>
 <text x="50.0" y="86.0" font-family="-apple-system,BlinkMacSystemFont,'Segoe UI',Helvetica,Arial,sans-serif" font-size="28" font-weight="700" fill="#151a22">What Claude can see through TWS</text>
 <text x="50.0" y="118.4" font-family="-apple-system,BlinkMacSystemFont,'Segoe UI',Helvetica,Arial,sans-serif" font-size="15" font-weight="400" fill="#5b6573">A small server on your Mac connects Claude to the TWS desktop app. It reads quotes,</text>
 <text x="50.0" y="140.4" font-family="-apple-system,BlinkMacSystemFont,'Segoe UI',Helvetica,Arial,sans-serif" font-size="15" font-weight="400" fill="#5b6573">option chains, Greeks, positions and account risk for any future, futures option, stock or</text>
@@ -313,8 +313,8 @@
 <text x="62.0" y="2084.0" font-family="-apple-system,BlinkMacSystemFont,'Segoe UI',Helvetica,Arial,sans-serif" font-size="12.5" font-weight="400" fill="#5b6573">Net liq, margin, excess liquidity, P&amp;L</text>
 <text x="62.0" y="2128.0" font-family="ui-monospace,SFMono-Regular,Menlo,Consolas,'Liberation Mono',monospace" font-size="13.5" font-weight="600" fill="#151a22">get_account_balances</text>
 <circle cx="370.0" cy="2123.5" r="4" fill="#b26a00" stroke="none" stroke-width="1.5"/>
-<rect x="304.2" y="2115.5" width="54.8" height="16.0" rx="4" fill="none" stroke="#dde1e7" stroke-width="1"/>
-<text x="331.6" y="2127.0" font-family="ui-monospace,SFMono-Regular,Menlo,Consolas,'Liberation Mono',monospace" font-size="10.5" font-weight="600" fill="#5b6573" text-anchor="middle">planned</text>
+<rect x="317.0" y="2115.5" width="42.0" height="16.0" rx="4" fill="none" stroke="#1a8a4a" stroke-width="1"/>
+<text x="338.0" y="2127.0" font-family="ui-monospace,SFMono-Regular,Menlo,Consolas,'Liberation Mono',monospace" font-size="10.5" font-weight="600" fill="#1a8a4a" text-anchor="middle">built</text>
 <text x="62.0" y="2148.0" font-family="-apple-system,BlinkMacSystemFont,'Segoe UI',Helvetica,Arial,sans-serif" font-size="12.5" font-weight="400" fill="#5b6573">Cash by currency, settled cash, accrued interest</text>
 <text x="62.0" y="2192.0" font-family="ui-monospace,SFMono-Regular,Menlo,Consolas,'Liberation Mono',monospace" font-size="13.5" font-weight="600" fill="#151a22">search_contracts</text>
 <circle cx="370.0" cy="2187.5" r="4" fill="#b26a00" stroke="none" stroke-width="1.5"/>
