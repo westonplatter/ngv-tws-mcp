@@ -59,6 +59,19 @@ async def get_account_summary(account: str | None = None) -> dict[str, Any]:
 
 
 @mcp.tool(annotations=READ_ONLY)
+async def get_account_balances(account: str | None = None) -> dict[str, Any]:
+    """Cash, settled cash and accrued interest per currency, each in its own currency, with a total in the base currency.
+
+    cash is TWS's total cash balance, which includes futures P&L. settled_cash is the amount settled on the
+    earliest date TWS lists; settled_cash_by_date holds every date. exchange_rate converts a currency to the base currency.
+
+    account: account id; needed only when TWS manages more than one account and TWS_ACCOUNT is not set.
+    """
+    ib = await conn.get()
+    return await answer(accounts.account_balances(ib, account, conn.settings.account), "account balances")
+
+
+@mcp.tool(annotations=READ_ONLY)
 async def search_contracts(symbol: str, sec_type: str | None = None, exchange: str | None = None) -> dict[str, Any]:
     """Find contracts for a symbol; for a futures root, list every unexpired month nearest first with local symbol, month, last trade date, multiplier and conId.
 

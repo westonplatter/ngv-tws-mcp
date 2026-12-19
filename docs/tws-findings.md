@@ -45,6 +45,38 @@ API" ticked from 2026-12-09 evening.
 | 2026-12-09 | A second call answered in 0.000 s: `ib_async` keeps one subscription and serves its cache.                                                                                  | The result carries a note that values refresh about every three minutes (IBKR's documented interval, not measured here). |
 | 2026-12-09 | Not checked: more than one managed account, so whether ledger rows are per account is unknown.                                                                              | With several accounts the result says P&L covers all of them.                                                            |
 
+## Account balances
+
+Probed on Saturday 2026-12-19 with every market closed. The paper book holds USD only.
+
+| Date       | Finding                                                                                                                                                                                                               | What the code does                                                                                           |
+| ---------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------ |
+| 2026-12-19 | The account summary sends 25 `$LEDGER-` tags per currency and again as BASE. Three are cash: `CashBalance`, `TotalCashBalance` and `FxCashBalance`. `AccruedCash` is there too, as a ledger tag and as a summary tag. | `cash` is `TotalCashBalance` and `accrued_interest` is `AccruedCash`, each per currency.                     |
+| 2026-12-19 | `CashBalance` and `TotalCashBalance` were equal. `FuturesPNL` was 0.00 although the book holds futures, so the probe could not tell them apart. IBKR's documentation describes both as including futures P&L.         | One cash figure is returned, and the tool's description says it includes futures P&L.                        |
+| 2026-12-19 | The account summary sends no settled cash at all, in any currency or as a summary tag, although `ib_async` asks for `SettledCash`.                                                                                    | Balances are not read from the summary.                                                                      |
+| 2026-12-19 | Account updates (`reqAccountUpdatesAsync`) answered in under 0.1 s with 189 values: the same 25 ledger tags, tagged with the account id instead of "All", plus `SettledCashByDate` per currency and as BASE.          | `account_balances` reads every figure from the account-updates rows of the chosen account.                   |
+| 2026-12-19 | `SettledCashByDate` is a list, `date:amount;date:amount`. The first date was the probe date. The last amount equalled total cash. Variants ending `-S`, `-C` and `-P` split it by account segment.                    | `settled_cash` is the amount on the earliest date; `settled_cash_by_date` returns the whole list.            |
+| 2026-12-19 | A second account-updates request for the same account got no reply in 5 s and in 20 s, with no error code. The first request leaves a subscription that TWS keeps updating.                                           | The request is sent once per session, when the account has no cached values. Later calls read the cache.     |
+| 2026-12-19 | `$LEDGER-ExchangeRate` arrives per currency and was 1.00 for USD and for BASE. With one currency, amount times rate equals BASE trivially.                                                                            | Each row carries `exchange_rate`; `total` comes from the BASE rows. The sum is tested against the fake only. |
+| 2026-12-19 | The paper account id has a three-letter prefix, which the probe's masking and the data scan both missed.                                                                                                              | Both now match D plus one or two letters. `probe.py tool` masks account ids as `raw` does.                   |
+
+Not settled by this probe:
+
+- **A second currency.** Whether TWS sends rows for a currency with a zero
+  balance, and whether the per-currency amounts times their rates add up to
+  BASE. The fake's EUR rows are an assumption.
+- **Several accounts.** IBKR documents one account-updates subscription at a
+  time. With several accounts the tool says an account asked for earlier may
+  show old figures. Untested.
+- **Open futures P&L.** Probe again on a trading day to see whether
+  `CashBalance` and `TotalCashBalance` differ.
+- **A live account.** Weston, 2026-12-19: confirm on the production connection
+  to a real trading account that account updates answer the same way, with
+  the same tags, before relying on this tool there.
+- **How often TWS pushes updates.** The result's note repeats IBKR's
+  documented rule (on a position change, otherwise every three minutes at
+  most). Not measured.
+
 ## Not checked yet
 
 - Whether model Greeks arrive on an option snapshot, or need a short stream.

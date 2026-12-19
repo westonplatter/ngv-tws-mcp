@@ -5,7 +5,7 @@ the same commit as each pass. What paper TWS actually returned is recorded in
 [tws-findings.md](tws-findings.md); the plan is the
 [build brief](specs/ngv-tws-mcp-build-brief.md).
 
-**Last updated 2026-12-13: 4 of 10 tools done.**
+**Last updated 2026-12-19: 5 of 10 tools done.**
 
 ## The loop
 
@@ -42,7 +42,7 @@ market closed, because the Greeks fallback matters most when TWS sends none.
 
 | Pass                   | Probe command                            | Must settle                                                                  |
 | ---------------------- | ---------------------------------------- | ---------------------------------------------------------------------------- |
-| `get_account_balances` | `raw balances`                           | Which rows carry cash, settled cash and accrued interest per currency        |
+| `get_account_balances` | `raw balances`                           | Done 2026-12-19, from a session on the Mac                                   |
 | `get_price_history`    | `raw history`                            | Bar counts and timing; whether IV bars exist for a future as well as a stock |
 | Option tools           | `raw options` (default MES, CL and AAPL) | The list under "Options pass" below                                          |
 
@@ -97,31 +97,31 @@ Weston says otherwise before step 3.
 
 In the brief's build order.
 
-| Tool                    | Probed | Coded | Tested | Via MCP | PR                                                        | Notes                                                 |
-| ----------------------- | ------ | ----- | ------ | ------- | --------------------------------------------------------- | ----------------------------------------------------- |
-| `get_connection_status` | yes    | yes   | yes    | yes     | [#6](https://github.com/westonplatter/ngv-tws-mcp/pull/6) | No error test through MCP yet                         |
-| `search_contracts`      | yes    | yes   | yes    | yes     | [#6](https://github.com/westonplatter/ngv-tws-mcp/pull/6) |                                                       |
-| `get_price_snapshot`    | yes    | yes   | yes    | yes     | [#6](https://github.com/westonplatter/ngv-tws-mcp/pull/6) | Probed in the evening session only                    |
-| `get_account_summary`   | yes    | yes   | yes    | yes     | [#7](https://github.com/westonplatter/ngv-tws-mcp/pull/7) | Realized and unrealized P&L come from the ledger rows |
-| `get_account_balances`  | no     | no    | no     | no      |                                                           | Next                                                  |
-| `get_price_history`     | no     | no    | no     | no      |                                                           |                                                       |
-| `get_option_chain`      | no     | no    | no     | no      |                                                           |                                                       |
-| `get_option_quotes`     | no     | no    | no     | no      |                                                           | Settles whether Greeks arrive on a snapshot           |
-| `get_account_positions` | partly | no    | no     | no      |                                                           | Needs `greeks.py`. The positions request answers      |
-| `get_portfolio_risk`    | no     | no    | no     | no      |                                                           | Needs `greeks.py`                                     |
+| Tool                    | Probed | Coded | Tested | Via MCP | PR                                                          | Notes                                                 |
+| ----------------------- | ------ | ----- | ------ | ------- | ----------------------------------------------------------- | ----------------------------------------------------- |
+| `get_connection_status` | yes    | yes   | yes    | yes     | [#6](https://github.com/westonplatter/ngv-tws-mcp/pull/6)   | No error test through MCP yet                         |
+| `search_contracts`      | yes    | yes   | yes    | yes     | [#6](https://github.com/westonplatter/ngv-tws-mcp/pull/6)   |                                                       |
+| `get_price_snapshot`    | yes    | yes   | yes    | yes     | [#6](https://github.com/westonplatter/ngv-tws-mcp/pull/6)   | Probed in the evening session only                    |
+| `get_account_summary`   | yes    | yes   | yes    | yes     | [#7](https://github.com/westonplatter/ngv-tws-mcp/pull/7)   | Realized and unrealized P&L come from the ledger rows |
+| `get_account_balances`  | yes    | yes   | yes    | yes     | [#20](https://github.com/westonplatter/ngv-tws-mcp/pull/20) | Reads account updates; USD only on paper              |
+| `get_price_history`     | no     | no    | no     | no      |                                                             | Next                                                  |
+| `get_option_chain`      | no     | no    | no     | no      |                                                             |                                                       |
+| `get_option_quotes`     | no     | no    | no     | no      |                                                             | Settles whether Greeks arrive on a snapshot           |
+| `get_account_positions` | partly | no    | no     | no      |                                                             | Needs `greeks.py`. The positions request answers      |
+| `get_portfolio_risk`    | no     | no    | no     | no      |                                                             | Needs `greeks.py`                                     |
 
 ## Supporting pieces
 
-| Piece                                       | State                                                                                  |
-| ------------------------------------------- | -------------------------------------------------------------------------------------- |
-| Read-only lock, layers 2 and 3, five tests  | Done                                                                                   |
-| TWS "Read-Only API" (layer 1) on paper      | Confirmed ticked 2026-12-09 by error 321 on an open-orders read                        |
-| Settings from `TWS_*` variables             | Done                                                                                   |
-| Futures table (31 roots, 6 aliases)         | Done, verified on paper                                                                |
-| Request timeout and readable tool errors    | Done                                                                                   |
-| Fake TWS                                    | Contracts, tickers, account summary and a hanging request; no positions or options yet |
-| `greeks.py` (Black-76, Black-Scholes, risk) | Not started                                                                            |
-| README setup and smoke-test output          | Not started                                                                            |
+| Piece                                       | State                                                                                                   |
+| ------------------------------------------- | ------------------------------------------------------------------------------------------------------- |
+| Read-only lock, layers 2 and 3, five tests  | Done                                                                                                    |
+| TWS "Read-Only API" (layer 1) on paper      | Confirmed ticked 2026-12-09 by error 321 on an open-orders read                                         |
+| Settings from `TWS_*` variables             | Done                                                                                                    |
+| Futures table (31 roots, 6 aliases)         | Done, verified on paper                                                                                 |
+| Request timeout and readable tool errors    | Done                                                                                                    |
+| Fake TWS                                    | Contracts, tickers, account summary, account updates and a hanging request; no positions or options yet |
+| `greeks.py` (Black-76, Black-Scholes, risk) | Not started                                                                                             |
+| README setup and smoke-test output          | Not started                                                                                             |
 
 ## Smoke test on paper TWS
 
@@ -154,3 +154,5 @@ checked on paper until one is added.
 | `TWS_REQUEST_TIMEOUT` is not in the build brief's settings list                 | Added in code; brief not updated                       |
 | `account.py` is a new module the build brief and `AGENTS.md` layout do not list | Added in code; brief and layout not updated            |
 | Default risk-free rate (`TWS_RATE`, 0.04)                                       | Needs Weston's decision before shipping                |
+| `get_account_balances` on a live trading account                                | Unchecked; confirm account updates answer the same way |
+| `get_account_balances` with a second currency, and with several accounts        | Unchecked; see [tws-findings.md](tws-findings.md)      |

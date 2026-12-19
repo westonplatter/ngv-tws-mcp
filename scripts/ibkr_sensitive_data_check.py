@@ -80,6 +80,8 @@ class Rule:
 
 RULES: tuple[Rule, ...] = (
     Rule("account_id", re.compile(r"\bU\d{7}\b"), "U1234567"),
+    # Paper ids start with D and one or two more letters (seen on paper TWS 2026-12-19), which the rule above misses.
+    Rule("paper_account_id", re.compile(r"\bD[A-Z]{1,2}\d{6,7}\b"), "U1234567"),
     # conIds, trade IDs, transaction IDs, order IDs all live in this width.
     # Bounded by non-word/non-dot so version strings and decimals do not match.
     Rule("numeric_id", re.compile(r"(?<![\w.])\d{9,10}(?![\w.])"), "123456789 (conId) / 1000000001 (tradeID)"),

@@ -72,3 +72,22 @@ async def test_get_account_summary_times_out_readably(wired: FakeIB) -> None:
     wired.hang.add("accountSummaryAsync")
     is_error, text = await call("get_account_summary")
     assert is_error and "did not answer the account summary request" in text
+
+
+async def test_get_account_balances(wired: FakeIB) -> None:
+    is_error, out = await call("get_account_balances")
+    assert not is_error
+    assert out["account"] == ACCOUNT and out["base_currency"] == "USD"
+    assert [row["currency"] for row in out["balances"]] == ["EUR", "USD"]
+    assert out["total"]["cash"] == 990000.0 and out["total"]["settled_cash"] == 981000.0
+
+
+async def test_get_account_balances_unknown_account_is_readable(wired: FakeIB) -> None:
+    is_error, text = await call("get_account_balances", {"account": "U9999999"})
+    assert is_error and "TWS does not manage account U9999999" in text
+
+
+async def test_get_account_balances_times_out_readably(wired: FakeIB) -> None:
+    wired.hang.add("reqAccountUpdatesAsync")
+    is_error, text = await call("get_account_balances")
+    assert is_error and "did not answer the account balances request" in text
