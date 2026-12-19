@@ -1,5 +1,6 @@
 """Tools called through the MCP SDK's in-memory client against the fake."""
 
+import asyncio
 import json
 from typing import Any
 
@@ -72,3 +73,35 @@ async def test_get_account_summary_times_out_readably(wired: FakeIB) -> None:
     wired.hang.add("accountSummaryAsync")
     is_error, text = await call("get_account_summary")
     assert is_error and "did not answer the account summary request" in text
+
+
+async def test_get_account_balances(wired: FakeIB) -> None:
+    is_error, out = await call("get_account_balances")
+    assert not is_error
+    assert out["account"] == ACCOUNT and out["base_currency"] == "USD"
+    assert [row["currency"] for row in out["balances"]] == ["BASE", "EUR", "USD"]
+    assert out["balances"][0]["cash_balance"] == 990000.0 and out["balances"][0]["settled_cash"] == 990000.0
+
+
+async def test_get_account_balances_unknown_account_is_readable(wired: FakeIB) -> None:
+    is_error, text = await call("get_account_balances", {"account": "U9999999"})
+    assert is_error and "TWS does not manage account U9999999" in text
+
+
+async def test_get_account_balances_times_out_readably(wired: FakeIB) -> None:
+    wired.hang.add("reqAccountUpdatesAsync")
+    is_error, text = await call("get_account_balances")
+    assert is_error and "did not answer the account balances request" in text
+
+
+async def test_get_account_balances_retry_after_timeout_is_readable_then_answers(wired: FakeIB) -> None:
+    wired.accounts = [ACCOUNT, "U9999999"]
+    wired.download_gate = asyncio.Event()
+    is_error, text = await call("get_account_balances", {"account": ACCOUNT})
+    assert is_error and "did not answer the account balances request" in text
+    is_error, text = await call("get_account_balances", {"account": "U9999999"})
+    assert is_error and f"still sending balances for account {ACCOUNT}" in text
+    wired.download_gate.set()
+    is_error, out = await call("get_account_balances", {"account": ACCOUNT})
+    assert not is_error and [row["currency"] for row in out["balances"]] == ["BASE", "EUR", "USD"]
+    assert wired.updates_for == [ACCOUNT]

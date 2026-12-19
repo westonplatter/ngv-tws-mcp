@@ -31,7 +31,8 @@ if PORT not in PAPER_PORTS:
 os.environ["TWS_PORT"] = str(PORT)
 os.environ.setdefault("TWS_CLIENT_ID", "71")
 
-from ib_async import Contract, FuturesOption, Option, Stock  # noqa: E402  (the port guard and env come first)
+# The port guard and env come first, hence E402. Kept short: isort wraps a long import line and black unwraps it.
+from ib_async import Contract, FuturesOption, Option, Stock  # noqa: E402
 from ib_async import __version__ as ib_async_version  # noqa: E402
 from mcp import Client  # noqa: E402
 
@@ -40,6 +41,7 @@ from ngv_tws_mcp import contracts, marketdata, server  # noqa: E402
 ACCOUNT_WAIT = 8.0
 READ_ONLY_ERROR = 321
 RAW_WAIT = 20.0
+REPEAT_WAIT = 5.0
 STREAM_WAIT = 10.0
 RAW_SYMBOLS = ("MES", "CL", "AAPL")
 # (duration, bar size, what to show, regular hours only)
@@ -51,7 +53,8 @@ HISTORY_ASKS = (
     ("1 M", "1 day", "OPTION_IMPLIED_VOLATILITY", False),
 )
 GREEK_FIELDS = ("impliedVol", "delta", "gamma", "vega", "theta", "optPrice", "undPrice")
-ACCOUNT_ID = re.compile(r"\b(?:DU|DF|DI|U|F|I)\d{6,9}\b")
+# Paper ids carry D and one or two more letters; a three-letter prefix was seen on paper TWS 2026-12-19.
+ACCOUNT_ID = re.compile(r"\b(?:D[A-Z]{1,2}|U|F|I)\d{6,9}\b")
 
 
 def show(line: str = "") -> None:
@@ -144,6 +147,10 @@ async def raw_balances(ib: Any, errors: list[tuple[int, str]], _symbols: list[st
     for v in values:
         if any(word in v.tag for word in ("Cash", "Accrued", "Settled", "Currency", "ExchangeRate")):
             show(f"    {v.tag}[{v.currency}] = {v.value}")
+    flush_errors(errors)
+    show(f"  ledger rows carry account {sorted({v.account for v in values if v.tag.startswith('$LEDGER-')})}")
+    _, secs, late = await timed(ib.reqAccountUpdatesAsync(account), REPEAT_WAIT)
+    show(f"  repeat request for the same account: {'no reply' if late else 'answered'} in {secs:.2f}s")
     flush_errors(errors)
 
 
@@ -316,9 +323,9 @@ async def call_tool(name: str, args: dict[str, Any]) -> int:
     async with Client(server.mcp) as client:
         result = await client.call_tool(name, args)
     for item in result.content:
-        print(getattr(item, "text", item))
+        show(str(getattr(item, "text", item)))
     if result.is_error:
-        print("IS_ERROR")
+        show("IS_ERROR")
     return 1 if result.is_error else 0
 
 

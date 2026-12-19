@@ -6,6 +6,8 @@ options, Greeks and account risk from Interactive Brokers TWS.
 This file holds the rules every change must follow. The design lives in
 `docs/specs/`: read the [build brief](docs/specs/ngv-tws-mcp-build-brief.md) before
 writing code and the [server spec](docs/specs/ngv-tws-mcp-server-spec.md) for scope.
+Before building or changing a tool, read the [parity loop](docs/parity-loop.md): match
+IBKR's hosted connector first, then add on top.
 
 ## Non-negotiables
 
