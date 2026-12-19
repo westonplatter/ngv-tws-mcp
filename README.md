@@ -14,7 +14,10 @@ Works across futures, futures options, stocks and stock options.
 > **Status: in progress.** Three of the ten tools below are built and checked
 > against paper TWS. See [build status](docs/status.md) for each tool.
 
-<img src="docs/assets/capability-map.png" alt="Capability map. Claude talks to the ngv-tws-mcp server over stdio, the server talks to the TWS desktop app over a local socket, and TWS talks to IBKR. Ten read-only tools cover connection status, account summary and balances, contract search, price snapshots and history, positions, option chains, option quotes with Greeks, and portfolio risk, for futures, futures options, stock options, stocks and indexes. Three locks keep it read-only: the TWS Read-Only API setting, a read-only API session, and order methods removed in code.">
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="docs/assets/capability-map-dark.svg">
+  <img src="docs/assets/capability-map-light.svg" alt="Capability map. Claude talks to the ngv-tws-mcp server over stdio, the server talks to the TWS desktop app over a local socket, and TWS talks to IBKR. Ten read-only tools cover connection status, account summary and balances, contract search, price snapshots and history, positions, option chains, option quotes with Greeks, and portfolio risk, for futures, futures options, stock options, stocks and indexes. Three locks keep it read-only: the TWS Read-Only API setting, a read-only API session, and order methods removed in code.">
+</picture>
 
 ## Requirements
 
@@ -43,9 +46,9 @@ uv run pytest    # run the tests; no TWS needed
 
 To enable the pre-commit hooks once per clone: `trunk git-hooks sync`.
 
-The image above is a light-theme screenshot of the
-[capability map page](docs/specs/ngv-tws-mcp-capability-map.html). Take it again
-by hand when that page changes.
+The image above is generated. To change it, edit the content tables in
+`scripts/capability_map_svg.py` and run `uv run python scripts/capability_map_svg.py`.
+When a tool lands, add its name to `BUILT` there so the map shows it as built.
 
 | Doc                                                          | What it covers                                 |
 | ------------------------------------------------------------ | ---------------------------------------------- |
