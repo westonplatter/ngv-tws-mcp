@@ -218,12 +218,16 @@ async def raw_history_edges(ib: Any, errors: list[tuple[int, str]], _symbols: li
                 f"    {type(bar.date).__name__} {bar.date!s} o={bar.open} h={bar.high} l={bar.low} c={bar.close} v={bar.volume} n={bar.barCount} avg={bar.average}"
             )
         flush_errors(errors)
-    expired = await ib.reqContractDetailsAsync(Contract(secType="FUT", symbol="MES", exchange="CME", includeExpired=True))
-    old = next((d.contract for d in expired if d.contract and d.contract.localSymbol == "MESZ6"), None)
+    listed = await ib.reqContractDetailsAsync(Contract(secType="FUT", symbol="MES", exchange="CME", includeExpired=True))
+    today = date.today().strftime("%Y%m%d")
+    expired = [d.contract for d in listed if d.contract and d.contract.lastTradeDateOrContractMonth[:8] < today]
+    old = max(expired, key=lambda c: c.lastTradeDateOrContractMonth, default=None)  # the most recently expired month
     if old is not None:
         bars, secs, late = await timed(ib.reqHistoricalDataAsync(old, "", "1 W", "1 day", "TRADES", False), RAW_WAIT)
-        show(f"just-expired MESZ6 1 W / 1 day: {'no reply' if late else len(bars or [])} bar(s) in {secs:.2f}s")
+        show(f"latest expired {old.localSymbol} 1 W / 1 day: {'no reply' if late else len(bars or [])} bar(s) in {secs:.2f}s")
         flush_errors(errors)
+    else:
+        show("latest expired MES month: TWS listed none")
 
 
 # The hosted IBKR connector's step and period values, as the TWS strings they become.

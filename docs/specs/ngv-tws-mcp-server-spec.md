@@ -37,7 +37,7 @@ Ten tools, all read-only. Where a tool does the same job as one in the hosted IB
 | `get_account_balances` | yes | account (optional) | Cash by currency, settled cash, accrued interest |
 | `search_contracts` | yes | symbol, sec_type, exchange (optional) | Matching contracts; for a futures root, every listed month with local symbol (MESH6), contract month, last trade date, multiplier, conId |
 | `get_price_snapshot` | yes | symbol, sec_type, month (futures) | Bid, ask, mid, last, close, change, volume, and whether the data is live or delayed |
-| `get_price_history` | yes | symbol, month, IBKR's step, period or step_count, and outside_rth, what (trades, midpoint, IV) | OHLCV bars, or the option IV history for the underlying |
+| `get_price_history` | yes | symbol, month, IBKR's step, period or step_count, outside_rth, security_type and exchange, what (trades, midpoint, IV) | OHLCV bars, or the option IV history for the underlying |
 | `get_account_positions` | yes | symbol (optional) | Every position: quantity, average cost, market price and value, unrealized P&L, per-contract Greeks and position Greeks |
 | `get_option_chain` | no | symbol, month (futures), trading_class, max_expiries, strikes_around_atm | Expirations grouped by trading class with days to expiry, strikes centred on the underlying price, multiplier |
 | `get_option_quotes` | no | symbol, expiry, strikes, right (C, P or both), month, trading_class | Per contract: bid, ask, mid, last, IV, delta, gamma, theta, vega, underlying price |

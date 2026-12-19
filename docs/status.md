@@ -43,11 +43,11 @@ and nothing is coded before the first one returns.
 Run the options probe twice: once in the regular session and once with the
 market closed, because the Greeks fallback matters most when TWS sends none.
 
-| Pass                   | Probe command                            | Must settle                                |
-| ---------------------- | ---------------------------------------- | ------------------------------------------ |
-| `get_account_balances` | `raw balances`                           | Done 2026-12-19, from a session on the Mac |
-| `get_price_history`    | `raw history`, `history_ibkr`            | Done 2026-12-19, from a session on the Mac |
-| Option tools           | `raw options` (default MES, CL and AAPL) | The list under "Options pass" below        |
+| Pass                   | Probe command                                  | Must settle                                |
+| ---------------------- | ---------------------------------------------- | ------------------------------------------ |
+| `get_account_balances` | `raw balances`                                 | Done 2026-12-19, from a session on the Mac |
+| `get_price_history`    | `raw history`, `history_edges`, `history_ibkr` | Done 2026-12-19, from a session on the Mac |
+| Option tools           | `raw options` (default MES, CL and AAPL)       | The list under "Options pass" below        |
 
 ## Options pass
 
