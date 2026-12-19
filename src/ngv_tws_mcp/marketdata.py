@@ -1,5 +1,6 @@
 """Snapshots and ticker-to-JSON."""
 
+import asyncio
 import math
 from typing import Any
 
@@ -58,6 +59,19 @@ async def get_tickers(ib: Any, *wanted: Contract) -> list[Any]:
 
 async def get_ticker(ib: Any, contract: Contract) -> Any:
     return (await get_tickers(ib, contract))[0]
+
+
+async def prices_within(ib: Any, wanted: list[Contract], seconds: float) -> list[float | None]:
+    """Last, else mid, else close for each contract; None for all of them if TWS does not answer in time.
+
+    Paper TWS on a Saturday (2026-12-19) never answered an MES snapshot and took 13 s to send CL's close.
+    """
+    try:
+        tickers = await asyncio.wait_for(get_tickers(ib, *wanted), seconds)
+    except TimeoutError:
+        return [None] * len(wanted)
+    quotes = [ticker_to_dict(t) for t in tickers]
+    return [next((q[key] for key in ("last", "mid", "close") if q[key] is not None), None) for q in quotes]
 
 
 async def price_snapshot(ib: Any, symbol: str, sec_type: str | None = None, month: str | None = None, requested: int = 1) -> dict[str, Any]:

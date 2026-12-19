@@ -119,11 +119,55 @@ Not settled by this probe:
   documented rule (on a position change, otherwise every three minutes at
   most). Not measured.
 
+## Option chains
+
+Probed on Saturday 2026-12-19 with every market closed (`raw options` and
+`raw chain`, MES, CL, ES and AAPL). MESZ6 expired the day before, so MESH7 was
+the front MES future. A regular-session run is still owed; the rows marked
+"weekend" depend on it.
+
+| Date       | Finding                                                                                                                                                                                                                                                                                                                                                                                | What the code does                                                                                                                                      |
+| ---------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| 2026-12-19 | A futures option chain is per future: `reqSecDefOptParams` on a future lists only the classes and expirations that settle into it. CLF7 (last trade Dec 21) had none; CLG7 had 17 classes. MESH7 had 14, MESM7 one, MESU7 none.                                                                                                                                                        | With no `month`, `option_chains` walks later futures (up to 12) until `max_expiries` is filled. With a `month`, it reads that future only.              |
+| 2026-12-19 | Class names. MES: `MS{week}{day}` (MS1A..MS5E, A=Mon to E=Fri) plus `MES` quarterly. ES: `E{week}{A-D}`, `EW`, `EW1`..`EW4`, `ES`. CL: `ML`, `NL`, `WL`, `XL` plus week (Mon to Thu), `LO2`..`LO5` (Fri) and `LO` monthly. AAPL: `AAPL`.                                                                                                                                               | Every class is returned unless `trading_class` is given; an unknown class lists the ones TWS has.                                                       |
+| 2026-12-19 | Multipliers come back on the chain as strings: MES "5", ES "50", CL "1000", AAPL "100".                                                                                                                                                                                                                                                                                                | `multiplier` is read from the chain per row, as a number.                                                                                               |
+| 2026-12-19 | A futures chain comes back once, on the future's exchange (CME or NYMEX). AAPL came back on 22 exchanges with the same SMART rows repeated.                                                                                                                                                                                                                                            | A stock keeps the SMART chain only; a future keeps what TWS sends.                                                                                      |
+| 2026-12-19 | A class can list several expirations and one strike list for all of them. Where a class lists one expiry, a contract-details request for that expiry returned exactly the listed strikes (12 of 12 pairs, MES and ES). Where it lists several, the real strikes were fewer: ES E4A Dec 28 had 304 of 313, ES EW Dec 31 364 of 365, ES E4B Jan 26 23 of 415. AAPL Dec 28 had 52 of 152. | Strikes are the listed ones; each row has `strikes_verified`, true only when the class lists one expiry, and the result's `note` says what false means. |
+| 2026-12-19 | Contract details for a whole expiry took 0.1 to 0.4 s the first time, then about 5 s each (pacing). AAPL took 7 to 14 s uncached. `reqOptionStrikes` took 6.6 to 7.9 s per month and never answered for AAPL in 20 s.                                                                                                                                                                  | Real strikes per expiry cannot fit the 15 s budget for several rows, so they are not requested.                                                         |
+| 2026-12-19 | `reqSecDefOptParams` took 0.06 to 2.41 s the first time and under 0.02 s on a repeat, for futures and for AAPL.                                                                                                                                                                                                                                                                        | One request per future walked.                                                                                                                          |
+| 2026-12-19 | No chain listed a past date. Today's expiry could not be checked (Saturday).                                                                                                                                                                                                                                                                                                           | Dates before today are dropped anyway; `days_to_expiry` is whole calendar days.                                                                         |
+| 2026-12-19 | Weekend underlying prices: MES (delayed) sent nothing in 20 s, twice. CL, ES and MESM7 sent close only, after 12 to 14 s. AAPL sent last, mid and close in 0.3 s.                                                                                                                                                                                                                      | The price wait is `TWS_SNAPSHOT_TIMEOUT` (4 s). Without a price a row lists no strikes and the `note` says why; the window is never centred on a guess. |
+| 2026-12-19 | Option contract details carry `lastTradeTime` and `timeZoneId`: MES and ES 15:00 US/Central, CL 14:30 US/Eastern, AAPL 16:15 US/Eastern. `underSymbol` is the future the chain came from. No field tells a monthly from a weekly.                                                                                                                                                      | Not returned by this tool. See issue 14 for expiry times.                                                                                               |
+| 2026-12-19 | Option snapshots (weekend) took about 15 s and held close only, bid and ask -1. Model Greeks came on 1 of 18 snapshots and 1 of 18 streams in 10 s, all AAPL. Open interest (tick 101) came for AAPL, not for MES or ES.                                                                                                                                                               | For issue 16: rerun in the regular session before relying on any of it.                                                                                 |
+
+### Compared with the hosted IBKR connector
+
+On 2026-12-19 the connector was signed into the same paper account. It splits
+the chain in two: `get_option_parameters` (expirations for an underlying) and
+`get_option_data` (strikes for one expiration). For a futures root it lists
+every expiration across all futures months; that list equalled the union of
+the TWS chains on MESH7 and MESM7 exactly (20 dates, 14 classes), and the CL
+classes matched. AAPL's 25 expirations matched. Its strikes are the real ones
+per expiry.
+
+| Connector field                                            | Ours                                                                                                                       | Outcome                                                                               |
+| ---------------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------- |
+| `expirations[].date` (YYYYMMDD), `trading_class`           | same                                                                                                                       | Same.                                                                                 |
+| `contracts[].strike` (string, no trailing zeros)           | same                                                                                                                       | Same format. Ours are listed strikes, flagged by `strikes_verified`.                  |
+| `exchange`, `currency`, `current_exchange`                 | same                                                                                                                       | Same. `current_exchange` was SMART, CME and NYMEX on both.                            |
+| `exchanges`                                                | none                                                                                                                       | Left out: TWS lists 22 venues for AAPL where the connector lists 2.                   |
+| `expirations[].regular`                                    | none                                                                                                                       | Left out: no TWS field tells a monthly from a weekly. Weston to decide.               |
+| `call_description`, `put_description`                      | none                                                                                                                       | Left out: TWS has no such text.                                                       |
+| `expirations[].id`, `current_expiration`, `*_contract_id*` | none                                                                                                                       | Left out: ids. Weston to confirm.                                                     |
+| none                                                       | `symbol`, `sec_type`, `note`; per row `days_to_expiry`, `multiplier`, `underlying`, `underlying_price`, `strikes_verified` | Ours on purpose: the brief asks for days to expiry, multiplier and the strike window. |
+
 ## Not checked yet
 
-- Whether model Greeks arrive on an option snapshot, or need a short stream.
-- Weekly option trading class names for MES and CL.
-- Snapshot behaviour when a market is fully closed (weekend).
+- The roll window: a front future's chain in its last days, and today's
+  expiry in the list.
+- Option chains for roots other than MES, CL, ES and AAPL.
+- Whether model Greeks arrive on an option snapshot, or need a short stream,
+  in the regular session (the weekend run above is not enough).
 - Parity against the hosted IBKR connector: deferred until it is authenticated.
 
 ## Deferred

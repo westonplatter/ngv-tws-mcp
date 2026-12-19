@@ -108,7 +108,7 @@ In the brief's build order.
 | `get_account_summary`   | yes    | yes   | yes    | yes     | [#7](https://github.com/westonplatter/ngv-tws-mcp/pull/7)   | Realized and unrealized P&L come from the ledger rows |
 | `get_account_balances`  | yes    | yes   | yes    | yes     | [#20](https://github.com/westonplatter/ngv-tws-mcp/pull/20) | Reads account updates; fields match IBKR's tool       |
 | `get_price_history`     | no     | no    | no     | no      |                                                             | Next                                                  |
-| `get_option_chain`      | no     | no    | no     | no      |                                                             |                                                       |
+| `get_option_chain`      | yes    | yes   | yes    | yes     |                                                             | Listed strikes, flagged by `strikes_verified`         |
 | `get_option_quotes`     | no     | no    | no     | no      |                                                             | Settles whether Greeks arrive on a snapshot           |
 | `get_account_positions` | partly | no    | no     | no      |                                                             | Needs `greeks.py`. The positions request answers      |
 | `get_portfolio_risk`    | no     | no    | no     | no      |                                                             | Needs `greeks.py`                                     |
@@ -133,7 +133,8 @@ From the build brief. Tick a line when it has been run on paper.
 - [x] 1. `get_connection_status` shows connected and an account id.
 - [x] 2. `search_contracts` for `MES` lists at least two months.
 - [x] 3. `get_price_snapshot` for `MES` and for `AAPL` returns a price and the right live or delayed label.
-- [ ] 4. `get_option_chain` for `MES` and for `AAPL` returns expirations and strikes.
+- [ ] 4. `get_option_chain` for `MES` and for `AAPL` returns expirations and strikes. 2026-12-19 (Saturday): AAPL yes; MES gave
+     expirations without strikes because TWS sent no MES price. Rerun in the regular session.
 - [ ] 5. `get_option_quotes` for three strikes returns Greeks and a `greeks_source`.
 - [ ] 6. `get_account_positions` and `get_portfolio_risk` run with and without open positions.
 - [ ] 7. With TWS "Read-Only API" unchecked, still confirm no tool can send an order (the code lock).
@@ -150,9 +151,12 @@ checked on paper until one is added.
 | Item                                                                            | State                                                                                                 |
 | ------------------------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------- |
 | `replaceFA` is outside the order lock                                           | Deferred; see [tws-findings.md](tws-findings.md)                                                      |
-| Parity comparison with the hosted IBKR connector                                | Done for `get_account_balances` only; four built tools to go                                          |
+| Parity comparison with the hosted IBKR connector                                | Done for `get_account_balances` and `get_option_chain`; four built tools to go                        |
 | Model Greeks on an option snapshot versus a short stream                        | Unchecked; settle in the `get_option_quotes` pass                                                     |
-| Snapshot behaviour when a market is fully closed                                | Unchecked                                                                                             |
+| Snapshot behaviour when a market is fully closed                                | Seen 2026-12-19: futures close in 12 to 14 s or never; see [tws-findings.md](tws-findings.md)         |
+| `get_option_chain` in the regular session                                       | Owed: futures strike windows, today's expiry in the list                                              |
+| `get_option_chain` roll window and roots other than MES, CL, ES and AAPL        | Unchecked                                                                                             |
+| `get_option_chain` leaves out IBKR's `regular`, descriptions and ids            | Needs Weston's decision; TWS has no source for `regular` or the descriptions                          |
 | black and isort disagree on import lines of 88 to 160 characters                | Worked around in two test files; repo config unchanged                                                |
 | `TWS_REQUEST_TIMEOUT` is not in the build brief's settings list                 | Added in code; brief not updated                                                                      |
 | `account.py` is a new module the build brief and `AGENTS.md` layout do not list | Added in code; brief and layout not updated                                                           |

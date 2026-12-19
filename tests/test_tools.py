@@ -105,3 +105,27 @@ async def test_get_account_balances_retry_after_timeout_is_readable_then_answers
     is_error, out = await call("get_account_balances", {"account": ACCOUNT})
     assert not is_error and [row["currency"] for row in out["balances"]] == ["BASE", "EUR", "USD"]
     assert wired.updates_for == [ACCOUNT]
+
+
+async def test_get_option_chain_defaults(wired: FakeIB) -> None:
+    is_error, out = await call("get_option_chain", {"symbol": "MES"})
+    assert not is_error
+    rows = out["expirations"]
+    assert len(rows) == 6 and rows[0]["date"] == "20261211" and len(rows[0]["contracts"]) == 21
+    assert rows[0]["contracts"][10] == {"strike": "7200"}
+
+
+async def test_get_option_chain_unknown_class_is_readable(wired: FakeIB) -> None:
+    is_error, text = await call("get_option_chain", {"symbol": "CL", "trading_class": "ZZ"})
+    assert is_error and "CL has no option trading class ZZ on CLF7, CLG7. Classes listed there: LO, LO2" in text
+
+
+async def test_get_option_chain_times_out_readably(wired: FakeIB) -> None:
+    wired.hang.add("reqSecDefOptParamsAsync")
+    is_error, text = await call("get_option_chain", {"symbol": "AAPL"})
+    assert is_error and "did not answer the option chain request" in text
+
+
+async def test_get_option_chain_is_registered_read_only() -> None:
+    tools = {t.name: t for t in await server.mcp.list_tools()}
+    assert tools["get_option_chain"].annotations is not None and tools["get_option_chain"].annotations.read_only_hint is True

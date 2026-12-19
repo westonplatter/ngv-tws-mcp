@@ -97,6 +97,35 @@ async def get_price_snapshot(symbol: str, sec_type: str | None = None, month: st
     return await answer(marketdata.price_snapshot(ib, symbol, sec_type, month, conn.settings.market_data_type), "price snapshot")
 
 
+@mcp.tool(annotations=READ_ONLY)
+async def get_option_chain(
+    symbol: str,
+    month: str | None = None,
+    trading_class: str | None = None,
+    max_expiries: int = 6,
+    strikes_around_atm: int = 10,
+) -> dict[str, Any]:
+    """List option expirations for a future or a stock, nearest first, each with its trading class, days to expiry, multiplier and the strikes nearest the underlying price. No prices or Greeks: use get_option_quotes.
+
+    Field names follow the hosted IBKR connector (date as YYYYMMDD, trading_class, exchange, currency, and
+    contracts rows whose strike is a string). Ours on top: days_to_expiry, multiplier, underlying,
+    underlying_price (last, else mid, else close) and strikes_verified. A class's strike list is shared
+    across its expirations, so strikes_verified is false when the class lists several expirations: some of
+    those strikes may have no contract on that date. With no underlying price (market closed), expirations
+    come back with no strikes and a note. Contract ids and IBKR's regular (monthly) flag are not returned.
+
+    symbol: futures root (MES, /CL, 6E) or stock (AAPL). Index options are not supported.
+    month: futures month such as H7, Mar27 or 202703: that future's options only. When omitted, the front
+        future first, then later months until max_expiries is filled.
+    trading_class: one option class, such as LO, MS3E or E4B; every class when omitted.
+    max_expiries: how many expirations to return, 1 to 50; 6 when omitted.
+    strikes_around_atm: strikes on each side of the one nearest the underlying price, 0 to 100; 10 when omitted.
+    """
+    ib = await conn.get()
+    work = contracts.option_chains(ib, symbol, month, trading_class, max_expiries, strikes_around_atm, conn.settings.snapshot_timeout)
+    return await answer(work, "option chain")
+
+
 def main() -> None:
     mcp.run("stdio")
 

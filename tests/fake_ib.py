@@ -6,8 +6,47 @@ from datetime import UTC, datetime
 from typing import Any
 
 from ib_async import AccountValue, Contract, ContractDetails, Ticker
+from ib_async.objects import OptionChain
 
 ACCOUNT = "U1234567"
+
+
+def _steps(low: float, high: float, step: float) -> list[float]:
+    return [round(low + i * step, 4) for i in range(round((high - low) / step) + 1)]
+
+
+def _chain(exch: str, under: int, tc: str, mult: str, exps: list[str], strikes: list[float]) -> OptionChain:
+    return OptionChain(exchange=exch, underlyingConId=under, tradingClass=tc, multiplier=mult, expirations=exps, strikes=strikes)
+
+
+# Option chains keyed by the underlying's conId, in the shapes paper TWS sent on 2026-12-19:
+# one chain per trading class; a futures month's chain holds only the options that settle into
+# it, and a front month near its end can have none (CLF7 here); a class may list several
+# expirations over one shared strike list; a stock's chain repeats per exchange. Strikes are
+# made up; the conIds are the anonymized ones in CONTRACT_DETAILS.
+_MES = _steps(6800, 7600, 25)
+_CL = _steps(50, 65, 0.5)
+_AAPL = _steps(300, 400, 2.5)
+CHAINS: dict[int, list[OptionChain]] = {
+    400000002: [  # MESZ6
+        _chain("CME", 400000002, "MES", "5", ["20261218"], _MES),
+        _chain("CME", 400000002, "MS2E", "5", ["20261211"], _MES),
+        _chain("CME", 400000002, "MS2A", "5", ["20261214"], _MES[8:-8]),
+    ],
+    400000003: [  # MESH7
+        _chain("CME", 400000003, "MS4E", "5", ["20261224", "20270122"], _MES),
+        _chain("CME", 400000003, "MS3E", "5", ["20270219", "20270115"], _MES),
+        _chain("CME", 400000003, "MES", "5", ["20270319"], _MES),
+    ],
+    400000006: [],  # CLF7: no options left
+    400000007: [  # CLG7
+        _chain("NYMEX", 400000007, "LO", "1000", ["20270114"], _CL),
+        _chain("NYMEX", 400000007, "LO2", "1000", ["20270108"], _CL),
+    ],
+    345678901: [  # AAPL: the same chain on every exchange
+        _chain(exch, 345678901, "AAPL", "100", ["20261211", "20261218", "20261224", "20270115"], _AAPL) for exch in ("CBOE", "SMART", "ISE")
+    ],
+}
 
 
 def _fut(sym: str, exch: str, local: str, month: str, last: str, mult: str, con_id: int, tc: str | None = None) -> ContractDetails:
@@ -79,6 +118,7 @@ class FakeIB:
         self._connected = False
         self.order_calls: list[str] = []
         self.requests: list[Contract] = []
+        self.chain_requests: list[tuple[str, str, str, int]] = []  # every reqSecDefOptParams, in order
         self.accounts: list[str] = [ACCOUNT]
         self.hang: set[str] = set()  # method names that never answer, like TWS with no error code
         self.updates_for: list[str] = []  # every account-updates request, in order
@@ -146,6 +186,11 @@ class FakeIB:
         self.requests.append(contract)
         return list(CONTRACT_DETAILS.get((contract.secType, contract.symbol, contract.exchange), []))
 
+    async def reqSecDefOptParamsAsync(self, symbol: str, exchange: str, sec_type: str, con_id: int) -> list[OptionChain]:
+        await self._maybe_hang("reqSecDefOptParamsAsync")
+        self.chain_requests.append((symbol, exchange, sec_type, con_id))
+        return list(CHAINS.get(con_id, []))
+
     # Order methods, present so make_read_only has something to replace.
     def placeOrder(self, *_a: Any, **_k: Any) -> None:
         self.order_calls.append("placeOrder")
@@ -181,6 +226,8 @@ TICKERS: dict[str, Ticker] = {
     "AAPL": Ticker(bid=348.2, ask=348.94, last=348.57, close=352.27, volume=74288.0, marketDataType=1, time=_AT),
     "SPX": Ticker(last=7258.07, close=7257.08, marketDataType=3, time=_AT),
     "ESZ6": Ticker(bid=float("nan"), ask=-1.0, last=float("nan"), close=7264.0, marketDataType=1, time=_AT),
+    # Market closed (paper TWS, Saturday 2026-12-19): CL came back with a close and nothing else.
+    "CLG7": Ticker(close=57.2, marketDataType=1, time=_AT),
 }
 
 
