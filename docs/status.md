@@ -108,7 +108,7 @@ In the brief's build order.
 | `get_account_summary`   | yes    | yes   | yes    | yes     | [#7](https://github.com/westonplatter/ngv-tws-mcp/pull/7)   | Realized and unrealized P&L come from the ledger rows |
 | `get_account_balances`  | yes    | yes   | yes    | yes     | [#20](https://github.com/westonplatter/ngv-tws-mcp/pull/20) | Reads account updates; fields match IBKR's tool       |
 | `get_price_history`     | no     | no    | no     | no      |                                                             | Next                                                  |
-| `get_option_chain`      | yes    | yes   | yes    | yes     |                                                             | Listed strikes, flagged by `strikes_verified`         |
+| `get_option_chain`      | yes    | yes   | yes    | yes     | [#25](https://github.com/westonplatter/ngv-tws-mcp/pull/25) | Listed strikes, flagged by `strikes_verified`         |
 | `get_option_quotes`     | no     | no    | no     | no      |                                                             | Settles whether Greeks arrive on a snapshot           |
 | `get_account_positions` | partly | no    | no     | no      |                                                             | Needs `greeks.py`. The positions request answers      |
 | `get_portfolio_risk`    | no     | no    | no     | no      |                                                             | Needs `greeks.py`                                     |
