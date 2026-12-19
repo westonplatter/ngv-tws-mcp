@@ -5,15 +5,23 @@ anonymize it before it goes into a file in this repository.
 
     uv run python scripts/probe.py preflight
     uv run python scripts/probe.py tool search_contracts '{"symbol": "MES"}'
+    uv run python scripts/probe.py raw balances
+    uv run python scripts/probe.py raw history [SYMBOL ...]
+    uv run python scripts/probe.py raw options [SYMBOL ...]
+
+`raw` shows what TWS itself returns before a tool is written. It prints no conIds
+and replaces account ids, so its output can be pasted to whoever is writing the tool.
 """
 
 import asyncio
 import json
 import logging
 import os
+import re
 import socket
 import sys
 import time
+from datetime import UTC, date, datetime, timedelta
 from typing import Any
 
 PAPER_PORTS = {7497, 4002}
@@ -23,18 +31,37 @@ if PORT not in PAPER_PORTS:
 os.environ["TWS_PORT"] = str(PORT)
 os.environ.setdefault("TWS_CLIENT_ID", "71")
 
-from ib_async import Stock  # noqa: E402  (the port guard and env come first)
+from ib_async import Contract, FuturesOption, Option, Stock  # noqa: E402  (the port guard and env come first)
+from ib_async import __version__ as ib_async_version  # noqa: E402
 from mcp import Client  # noqa: E402
 
-from ngv_tws_mcp import server  # noqa: E402
+from ngv_tws_mcp import contracts, marketdata, server  # noqa: E402
 
 ACCOUNT_WAIT = 8.0
 READ_ONLY_ERROR = 321
+RAW_WAIT = 20.0
+STREAM_WAIT = 10.0
+RAW_SYMBOLS = ("MES", "CL", "AAPL")
+# (duration, bar size, what to show, regular hours only)
+HISTORY_ASKS = (
+    ("1 M", "1 day", "TRADES", False),
+    ("1 M", "1 day", "TRADES", True),
+    ("1 M", "1 day", "MIDPOINT", False),
+    ("5 D", "1 hour", "TRADES", False),
+    ("1 M", "1 day", "OPTION_IMPLIED_VOLATILITY", False),
+)
+GREEK_FIELDS = ("impliedVol", "delta", "gamma", "vega", "theta", "optPrice", "undPrice")
+ACCOUNT_ID = re.compile(r"\b(?:DU|DF|DI|U|F|I)\d{6,9}\b")
+
+
+def show(line: str = "") -> None:
+    """Print with account ids replaced by the placeholder the data scan accepts."""
+    print(ACCOUNT_ID.sub("U1234567", line))
 
 
 def report(name: str, ok: bool | None, detail: str) -> None:
     mark = {True: "ok  ", False: "FAIL", None: "info"}[ok]
-    print(f"{mark}  {name}: {detail}")
+    show(f"{mark}  {name}: {detail}")
 
 
 async def timed(awaitable: Any, wait: float) -> tuple[Any, float, bool]:
@@ -89,6 +116,202 @@ async def preflight() -> int:
     return 0
 
 
+def flush_errors(errors: list[tuple[int, str]]) -> None:
+    """Print and clear the TWS error and warning codes collected since the last step."""
+    for code, msg in errors:
+        show(f"    tws {code}: {msg}")
+    errors.clear()
+
+
+async def raw_balances(ib: Any, errors: list[tuple[int, str]], _symbols: list[str]) -> None:
+    """Which rows could feed get_account_balances: ledger rows by currency, and the account-updates values."""
+    rows, secs, late = await timed(ib.accountSummaryAsync(), RAW_WAIT)
+    rows = rows or []
+    ledger = [r for r in rows if r.tag.startswith("$LEDGER-")]
+    show(f"account summary: {'no reply' if late else len(rows)} row(s) in {secs:.2f}s, {len(ledger)} ledger")
+    for currency in sorted({r.currency for r in ledger}):
+        show(f"  ledger {currency} (account {sorted({r.account for r in ledger if r.currency == currency})}):")
+        for r in ledger:
+            if r.currency == currency:
+                show(f"    {r.tag.removeprefix('$LEDGER-')} = {r.value}")
+    show("  summary tags: " + ", ".join(f"{r.tag}[{r.currency}]" for r in rows if r not in ledger))
+    flush_errors(errors)
+
+    account = ib.managedAccounts()[0]
+    _, secs, late = await timed(ib.reqAccountUpdatesAsync(account), RAW_WAIT)
+    values = ib.accountValues(account)
+    show(f"account updates: {'no reply' if late else 'answered'} in {secs:.2f}s, {len(values)} value(s)")
+    for v in values:
+        if any(word in v.tag for word in ("Cash", "Accrued", "Settled", "Currency", "ExchangeRate")):
+            show(f"    {v.tag}[{v.currency}] = {v.value}")
+    flush_errors(errors)
+
+
+async def raw_history(ib: Any, errors: list[tuple[int, str]], symbols: list[str]) -> None:
+    """Bars for each symbol and each request in HISTORY_ASKS: count, timing, first and last bar."""
+    for symbol in symbols:
+        details = await contracts.resolve_underlying(ib, symbol)
+        c = details.contract
+        show(f"{c.localSymbol or c.symbol} ({c.secType} {c.exchange})")
+        for duration, size, what, rth in HISTORY_ASKS:
+            bars, secs, late = await timed(ib.reqHistoricalDataAsync(c, "", duration, size, what, rth), RAW_WAIT)
+            show(f"  {duration} / {size} / {what} / rth={rth}: {'no reply' if late else len(bars or [])} bar(s) in {secs:.2f}s")
+            for bar in (bars or [])[:1] + (bars or [])[1:][-1:]:
+                show(f"    {bar.date!s} o={bar.open} h={bar.high} l={bar.low} c={bar.close} v={bar.volume} n={bar.barCount}")
+            flush_errors(errors)
+
+
+def greeks_text(ticker: Any) -> str:
+    g = ticker.modelGreeks
+    if g is None:
+        return "modelGreeks none"
+    return "modelGreeks " + " ".join(f"{name}={getattr(g, name)}" for name in GREEK_FIELDS)
+
+
+def quote_text(ticker: Any) -> str:
+    others = [name for name in ("bidGreeks", "askGreeks", "lastGreeks") if getattr(ticker, name) is not None]
+    return f"bid={ticker.bid} ask={ticker.ask} last={ticker.last} close={ticker.close} type={ticker.marketDataType} {greeks_text(ticker)} also={others}"
+
+
+def chain_text(chain: Any) -> str:
+    exp, strikes = sorted(chain.expirations), sorted(chain.strikes)
+    return (
+        f"{chain.exchange} class={chain.tradingClass} mult={chain.multiplier} "
+        f"{len(exp)} expirations {exp[:6]}{' ...' if len(exp) > 6 else ''} {len(strikes)} strikes {strikes[0]}..{strikes[-1]}"
+    )
+
+
+def pick_expiry(chains: list[Any], today: date) -> tuple[Any, str] | None:
+    """The chain and expiry to quote: the first expiry a week or more out, else the nearest unexpired one."""
+    pairs = sorted((e, c.tradingClass, c) for c in chains for e in c.expirations if e >= today.strftime("%Y%m%d"))
+    if not pairs:
+        return None
+    week_out = (today + timedelta(days=7)).strftime("%Y%m%d")
+    expiry, _, chain = next((p for p in pairs if p[0] >= week_out), pairs[0])
+    return chain, expiry
+
+
+async def raw_option_quotes(ib: Any, errors: list[tuple[int, str]], under: Contract, chain: Any, expiry: str, price: float | None) -> None:
+    """Qualify three strikes of calls and puts, then compare a snapshot with a short stream."""
+    strikes = sorted(chain.strikes)
+    centre = min(range(len(strikes)), key=lambda i: abs(strikes[i] - price)) if price is not None else len(strikes) // 2
+    chosen = strikes[max(centre - 1, 0) : centre + 2]
+    show(
+        f"  quoting {chain.tradingClass} {expiry} strikes {chosen} around {'underlying ' + str(price) if price is not None else 'the middle strike (no underlying price)'}"
+    )
+    fop = under.secType == "FUT"
+    kind = FuturesOption if fop else Option
+    wanted = [
+        kind(under.symbol, expiry, k, right, chain.exchange, multiplier=chain.multiplier, currency=under.currency, tradingClass=chain.tradingClass)
+        for k in chosen
+        for right in ("C", "P")
+    ]
+
+    whole = kind(under.symbol, expiry, exchange=chain.exchange, currency=under.currency, tradingClass=chain.tradingClass)
+    listed, secs, late = await timed(ib.reqContractDetailsAsync(whole), RAW_WAIT)
+    show(f"  every contract of that expiry: {'no reply' if late else len(listed or [])} in {secs:.2f}s (chain strike list x 2 = {len(strikes) * 2})")
+    flush_errors(errors)
+
+    answers, secs, late = await timed(ib.qualifyContractsAsync(*wanted), RAW_WAIT)
+    good = [c for c in answers or [] if isinstance(c, Contract) and c.conId]
+    show(f"  qualify: {len(good)} of {len(wanted)} in {secs:.2f}s: {[c.localSymbol for c in good]}")
+    flush_errors(errors)
+    if not good:
+        return
+
+    rows, secs, late = await timed(ib.reqContractDetailsAsync(good[0]), RAW_WAIT)
+    for d in rows or []:
+        show(
+            f"  details {d.contract.localSymbol}: lastTradeDate={d.contract.lastTradeDateOrContractMonth} lastTradeTime={d.lastTradeTime!r} "
+            f"timeZone={d.timeZoneId!r} realExpiration={d.realExpirationDate!r} mult={d.contract.multiplier} minTick={d.minTick} "
+            f"under={d.underSymbol} {d.underSecType} underIsChosenContract={d.underConId == under.conId}"
+        )
+    flush_errors(errors)
+
+    tickers, secs, late = await timed(ib.reqTickersAsync(*good), RAW_WAIT)
+    show(f"  snapshot: {'no reply' if late else 'answered'} in {secs:.2f}s")
+    for t in tickers or []:
+        show(f"    {t.contract.localSymbol}: {quote_text(t)}")
+    flush_errors(errors)
+
+    await raw_stream(ib, errors, good)
+
+
+async def raw_stream(ib: Any, errors: list[tuple[int, str]], good: list[Contract]) -> None:
+    """Stream the qualified options until model Greeks arrive or STREAM_WAIT passes, then cancel every line."""
+    streams = [ib.reqMktData(c, "", False, False) for c in good]
+    arrived: dict[int, float] = {}
+    start = time.perf_counter()
+    try:
+        while len(arrived) < len(streams) and time.perf_counter() - start < STREAM_WAIT:
+            await asyncio.sleep(0.25)
+            for i, t in enumerate(streams):
+                if i not in arrived and t.modelGreeks is not None:
+                    arrived[i] = time.perf_counter() - start
+    finally:
+        for c in good:
+            ib.cancelMktData(c)
+    show(f"  stream: modelGreeks on {len(arrived)} of {len(streams)} within {STREAM_WAIT:g}s")
+    for i, t in enumerate(streams):
+        show(f"    {t.contract.localSymbol}: greeks after {f'{arrived[i]:.2f}s' if i in arrived else 'never'}; {quote_text(t)}")
+    flush_errors(errors)
+
+    # Generic tick 101 is option open interest. Asked on its own stream so a refusal cannot hide the Greeks answer above.
+    t = ib.reqMktData(good[0], "101", False, False)
+    try:
+        await asyncio.sleep(5)
+    finally:
+        ib.cancelMktData(good[0])
+    show(f"  open interest (tick 101) {good[0].localSymbol}: call={t.callOpenInterest} put={t.putOpenInterest}")
+    flush_errors(errors)
+
+
+async def raw_options(ib: Any, errors: list[tuple[int, str]], symbols: list[str]) -> None:
+    """Option chains per trading class for each symbol (two months of a future), then quotes for one expiry."""
+    today = date.today()
+    for symbol in symbols:
+        root = contracts.normalize_symbol(symbol)
+        if contracts.detect_sec_type(root) == "FUT":
+            months = await contracts.futures_details(ib, root)
+            unders = [d.contract for d in ([d for d in months if d.contract.tradingClass == root] or months)[:2]]
+        else:
+            unders = [(await contracts.resolve_underlying(ib, root)).contract]
+        for n, under in enumerate(unders):
+            name = under.localSymbol or under.symbol
+            quote = marketdata.ticker_to_dict(await marketdata.get_ticker(ib, under))
+            price = next((quote[key] for key in ("last", "mid", "close") if quote[key] is not None), None)
+            show(
+                f"{name} ({under.secType} {under.exchange}, last trade {under.lastTradeDateOrContractMonth or 'n/a'}): underlying price {price} ({quote['data']})"
+            )
+            exchange = under.exchange if under.secType == "FUT" else ""
+            chains, secs, late = await timed(ib.reqSecDefOptParamsAsync(under.symbol, exchange, under.secType, under.conId), RAW_WAIT)
+            chains = sorted(chains or [], key=lambda c: (c.exchange, c.tradingClass))
+            show(f"  chains: {'no reply' if late else len(chains)} in {secs:.2f}s on exchanges {sorted({c.exchange for c in chains})}")
+            if under.secType != "FUT":
+                chains = [c for c in chains if c.exchange == "SMART"]
+            for chain in chains:
+                show(f"    {chain_text(chain)}")
+            flush_errors(errors)
+            picked = pick_expiry(chains, today)
+            if n == 0 and picked:
+                await raw_option_quotes(ib, errors, under, picked[0], picked[1], price)
+        show()
+
+
+RAW = {"balances": raw_balances, "history": raw_history, "options": raw_options}
+
+
+async def raw(what: str, symbols: list[str]) -> int:
+    logging.disable(logging.INFO)
+    ib = await server.conn.get()
+    errors: list[tuple[int, str]] = []
+    ib.errorEvent += lambda _req, code, msg, _contract: errors.append((code, msg))
+    now = datetime.now(UTC)
+    show(f"raw {what} at {now:%Y-%m-%d %H:%M} UTC ({now.astimezone():%a %H:%M %Z}), ib_async {ib_async_version}, port {PORT}")
+    await RAW[what](ib, errors, symbols or list(RAW_SYMBOLS))
+    return 0
+
+
 async def call_tool(name: str, args: dict[str, Any]) -> int:
     async with Client(server.mcp) as client:
         result = await client.call_tool(name, args)
@@ -106,6 +329,8 @@ async def main() -> int:
             return await preflight()
         if mode == "tool" and len(sys.argv) > 2:
             return await call_tool(sys.argv[2], json.loads(sys.argv[3]) if len(sys.argv) > 3 else {})
+        if mode == "raw" and len(sys.argv) > 2 and sys.argv[2] in RAW:
+            return await raw(sys.argv[2], sys.argv[3:])
         sys.exit(__doc__)
     finally:
         server.conn.disconnect()

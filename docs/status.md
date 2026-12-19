@@ -5,7 +5,7 @@ the same commit as each pass. What paper TWS actually returned is recorded in
 [tws-findings.md](tws-findings.md); the plan is the
 [build brief](specs/ngv-tws-mcp-build-brief.md).
 
-**Last updated 2026-12-09: 4 of 10 tools done.**
+**Last updated 2026-12-13: 4 of 10 tools done.**
 
 ## The loop
 
@@ -20,6 +20,78 @@ commit. A pass starts with `uv run python scripts/probe.py preflight`.
 | Tested  | Success and error tests pass against `tests/fake_ib.py`            |
 | Via MCP | The tool was called through the MCP client against paper TWS       |
 | PR      | The pull request that landed it                                    |
+
+## Running the loop from a cloud session
+
+Since 2026-12-13 Claude runs point from a cloud session that cannot reach TWS,
+so Weston's Mac is the only place a probe can run. Each pass is two round trips,
+and nothing is coded before the first one returns.
+
+| Step | Who    | What                                                                                                  | Gate to the next step                        |
+| ---- | ------ | ----------------------------------------------------------------------------------------------------- | -------------------------------------------- |
+| 1    | Claude | Names the probe for the pass and what it must settle                                                  | The questions for that pass are answered     |
+| 2    | Weston | Runs `preflight`, then `scripts/probe.py raw <pass>` on paper, and pastes the output into the session | Output received, with no account id or conId |
+| 3    | Claude | Writes the findings, then proposes the tool's JSON output as a sample                                 | Weston approves the sample shape             |
+| 4    | Claude | Adds the shapes seen to `tests/fake_ib.py`, codes the tool, tests it, opens a draft pull request      | `uv run pytest` and `task lint` pass         |
+| 5    | Weston | Checks out the branch and runs `scripts/probe.py tool <name> '<args>'` on paper; pastes the output    | Output matches the approved sample           |
+| 6    | Claude | Fixes what step 5 showed, updates this file, marks the pull request ready                             | Weston merges                                |
+
+`raw` prints no conIds and replaces account ids, so its output is safe to paste.
+Run the options probe twice: once in the regular session and once with the
+market closed, because the Greeks fallback matters most when TWS sends none.
+
+| Pass                   | Probe command                            | Must settle                                                                  |
+| ---------------------- | ---------------------------------------- | ---------------------------------------------------------------------------- |
+| `get_account_balances` | `raw balances`                           | Which rows carry cash, settled cash and accrued interest per currency        |
+| `get_price_history`    | `raw history`                            | Bar counts and timing; whether IV bars exist for a future as well as a stock |
+| Option tools           | `raw options` (default MES, CL and AAPL) | The list under "Options pass" below                                          |
+
+## Options pass
+
+Order confirmed by Weston on 2026-12-13: after `get_account_balances` and
+`get_price_history`.
+
+**What `raw options` must settle**
+
+- Trading class names and multipliers per root, weeklies included (MES, CL).
+- Whether a future's chain holds only the expirations on that future. If so, a
+  front-month chain is close to empty in the last days before expiry.
+- How many (expiry, strike) pairs from the shared strike list are real, and
+  whether one contract-details request lists exactly the real ones.
+- Whether an option's details carry an expiry time and time zone.
+- Whether model Greeks arrive on a snapshot, or only on a stream, and how long
+  a stream takes. Live and delayed, market open and closed.
+- Whether open interest (generic tick 101) arrives on a stream.
+
+**Rules for the computed Greeks**
+
+The server stands alone: TWS is its only data source, and it depends on no
+other data vendor or repository. These rules are settled before the pass.
+
+| Rule                                                                      | Why                                                             |
+| ------------------------------------------------------------------------- | --------------------------------------------------------------- |
+| Implied volatility comes from a bracketed solve                           | An open solve such as secant diverges on high-volatility quotes |
+| A mid at or under discounted intrinsic gives null Greeks, with the reason | No volatility prices it; the brief forbids invented numbers     |
+| A zero bid or ask means no mid                                            | A one-sided quote is not a price                                |
+| Vega is per volatility point and theta per calendar day                   | The units TWS uses, so both sources read alike                  |
+| `greeks.py` is plain Python                                               | No new dependency                                               |
+| Years to expiry run to the expiry timestamp, over 365                     | If TWS gives the expiry time; otherwise question 5              |
+
+**Questions for Weston**
+
+Each has a recommended answer; the pass goes ahead on the recommendation unless
+Weston says otherwise before step 3.
+
+| #   | Question                                                                                              | Recommended                                                                           |
+| --- | ----------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------- |
+| 1   | How do probe results come back: pasted into the cloud session, or a Claude session on the Mac?        | Pasted                                                                                |
+| 2   | `get_option_chain` on a future with `month` omitted: the front future only, or walk later months too? | Walk forward until `max_expiries` is filled, if the probe shows chains are per future |
+| 3   | `trading_class` omitted: every class, or the monthly class only?                                      | Every class, nearest expiry first, each row naming its class                          |
+| 4   | Risk-free rate for computed Greeks: keep `TWS_RATE` at 0.04?                                          | Keep 0.04, stated in the README                                                       |
+| 5   | Expiry time when TWS gives none                                                                       | 16:00 New York on the expiry date, labelled approximate                               |
+| 6   | Open interest in `get_option_quotes`; the brief does not list it                                      | Leave out of v1                                                                       |
+| 7   | Largest request `get_option_quotes` accepts in one call                                               | 40 contracts, a readable error beyond                                                 |
+| 8   | A stock option position on the paper account, for the positions and risk passes                       | Add one AAPL option before those passes                                               |
 
 ## Tools
 
