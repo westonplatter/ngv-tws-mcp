@@ -157,7 +157,7 @@ checked on paper until one is added.
 | Snapshot behaviour when a market is fully closed                                | Seen 2026-12-19: futures close in 12 to 14 s or never; see [tws-findings.md](tws-findings.md)         |
 | `get_option_chain` in the regular session                                       | Owed: futures strike windows with ids and descriptions, today's expiry in the list                    |
 | `get_option_chain` roll window and roots other than MES, CL, ES and AAPL        | Unchecked                                                                                             |
-| `get_option_chain` leaves out IBKR's `regular`, `id`, `current_expiration`      | On hold (Weston, 2026-12-19). A class-name rule matched 312 of 312; see tws-findings                  |
+| `get_option_chain` `regular` for roots other than AAPL, MES, ES and CL          | Unproven: derived from class names and dates, not a TWS field; see tws-findings                       |
 | black and isort disagree on import lines of 88 to 160 characters                | Worked around in two test files; repo config unchanged                                                |
 | `TWS_REQUEST_TIMEOUT` is not in the build brief's settings list                 | Added in code; brief not updated                                                                      |
 | `account.py` is a new module the build brief and `AGENTS.md` layout do not list | Added in code; brief and layout not updated                                                           |
