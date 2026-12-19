@@ -19,15 +19,16 @@ of you does not fit. When you adapt, write down what you did and why.
 
 ## The pass at a glance
 
-| Step | What you do                                                    | Needs          |
-| ---- | -------------------------------------------------------------- | -------------- |
-| 1    | Find IBKR's counterpart and read its schema                    | IBKR connector |
-| 2    | Call it and note its inputs, fields and shape                  | IBKR connector |
-| 3    | Probe paper TWS for where each of those fields lives           | Paper TWS      |
-| 4    | Decide each field: match, add on top, or cannot source         | Nothing        |
-| 5    | Build against the fake, with a test that pins IBKR's field set | Nothing        |
-| 6    | Call both tools again and compare, values included if you can  | Both           |
-| 7    | Record what matched, what was added and what is unproven       | Nothing        |
+| Step | What you do                                                                 | Needs          |
+| ---- | --------------------------------------------------------------------------- | -------------- |
+| 1    | Find IBKR's counterpart and read its schema                                 | IBKR connector |
+| 2    | Call it and note its inputs, fields and shape                               | IBKR connector |
+| 3    | Probe paper TWS for where each of those fields lives                        | Paper TWS      |
+| 4    | Decide each field: match, add on top, or cannot source                      | Nothing        |
+| 5    | Build against the fake, with a test that pins IBKR's field set              | Nothing        |
+| 6    | Call both tools again and compare, values included if you can               | Both           |
+| 7    | Record what matched, what was added and what is unproven                    | Nothing        |
+| 8    | Have the pull request reviewed, the feedback resolved, and a verdict posted | Nothing        |
 
 One tool per pass, one pull request per pass.
 
@@ -163,6 +164,46 @@ Call both tools with the same input and go field by field.
 
 Say plainly what was not verified. "Matches on one comparison" is a finding;
 "matches" alone is a claim.
+
+## 8. Review, resolve, verdict
+
+Every pass ends this way, once the pull request is open and CI is green. The
+agent that built the tool coordinates; it does not review its own work.
+
+1. **Review.** Start an Opus subagent that runs
+   `/compound-engineering:ce-code-review` on the pull request and posts its
+   report there as one comment. The verdict comes first, then the findings,
+   each with a severity and `file:line`. Label findings F1, F2 and so on:
+   GitHub turns `#1` into a link to issue 1.
+2. **Resolve.** When that comment is up, start a different Opus subagent that
+   runs `/compound-engineering:ce-resolve-pr-feedback` on it. It judges each
+   finding against the source, fixes the valid ones with tests against the
+   fake, pushes, and posts on the pull request what it did about each finding.
+3. **Verdict.** The coordinator checks the resolver's commits itself (diff,
+   `uv run pytest`, `task lint`, CI), then posts a review on the pull request
+   whose first line is `Verdict: APPROVE` or `Verdict: REQUEST CHANGES`. A
+   verdict is posted every time the review runs, including a second run after
+   more changes.
+
+Rules for all three:
+
+- **In sequence, never together.** The resolver needs the posted review.
+- **Two different subagents.** The one that fixes is not the one that found.
+- **No external model CLI,** for the review or anything else.
+- **Check every comment before posting it.** Run the data scan on the text
+  and read it: no account id, conId or balance figure, no local path.
+- **Paper only.** The resolver may run the preflight and the tool on paper as
+  a regression check. Figures it sees stay in its session.
+- **Leave the owner's calls alone.** A finding the review marks as Weston's
+  decision is listed for him, not changed.
+- **What cannot be verified is said, not assumed.** A fix that depends on TWS
+  behaviour nobody could observe must be safe either way, and the findings
+  file says what is still unknown.
+
+GitHub refuses an approve or request-changes review from the account that
+opened the pull request. While agents open and review under one account, the
+verdict goes up as a comment-type review with the verdict line first; it shows
+in the review timeline but does not set GitHub's approval status.
 
 ## When to stop and ask Weston
 
