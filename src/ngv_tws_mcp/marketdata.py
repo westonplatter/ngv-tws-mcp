@@ -62,10 +62,13 @@ PERIODS: dict[str, tuple[str, int]] = {
 WHATS: tuple[str, ...] = get_args(What)
 MAX_BARS = 1000  # IBKR's Web API history limit; also keeps one answer readable
 SECONDS_LIMIT = 86400  # the longest duration TWS takes in seconds
-SESSION_SECONDS = 23400  # 6.5 hours: a regular US session, for sizing a step_count request in days
+SESSION_SECONDS = 23400  # 6.5 hours, for sizing a step_count request in days when TWS sent no session times
+SHORTEST_SESSION = 3600  # sizing never assumes a shorter trading day; check_history_request assumes the same
+MOST_YEARS = 50  # paper TWS (2026-12-19) refused 69 Y and longer with error 162; 68 Y answered
 DAYS_PER_YEAR = 240  # fewer trading days than any year has, so N years always hold N * 240 daily bars
 # step -> (TWS duration unit, the most of that unit TWS takes, the fewest bars a year holds)
 LONG_STEPS: dict[str, tuple[str, int, int]] = {"ONE_DAY": ("D", 365, DAYS_PER_YEAR), "ONE_WEEK": ("W", 52, 52), "ONE_MONTH": ("M", 12, 12)}
+CALENDAR_DAYS = {"D": 1, "W": 7, "M": 31, "Y": 366}  # the most calendar days in one of each duration unit
 REFUSED_BELOW = 2100  # TWS codes from 2100 up are warnings, such as data farm notices
 
 
@@ -73,11 +76,29 @@ class HistoryError(Exception):
     """A history request that cannot be sent, or that TWS refused. The message is for the user."""
 
 
-def history_duration(step: str, period: str | None, step_count: int | None) -> str:
+def session_seconds(details: ContractDetails, outside_rth: bool) -> int:
+    """The shortest trading day in the contract's own schedule, in seconds, and never under an hour.
+
+    Regular hours read the liquid hours and all hours the trading hours, both already on the
+    resolved contract details. With no usable schedule, SESSION_SECONDS. Paper TWS (2026-12-19):
+    regular sessions of 6.5 h for AAPL, 7.5 h for MES and 5 h for CL, with 3.5 h half days.
+    """
+    try:
+        sessions = details.tradingSessions() if outside_rth else details.liquidSessions()
+    except (ValueError, KeyError):  # no time zone, an unknown one, or a format ib_async cannot read
+        sessions = []
+    lengths = [(s.end - s.start).total_seconds() for s in sessions if s.end > s.start]
+    return max(SHORTEST_SESSION, int(min(lengths))) if lengths else SESSION_SECONDS
+
+
+def history_duration(step: str, period: str | None, step_count: int | None, session: int = SESSION_SECONDS) -> str:
     """The TWS duration for a period, or one long enough to hold step_count bars.
 
     Paper TWS (2026-12-19): N D of daily bars and N W of weekly bars gave N bars, N M of monthly
-    bars N + 1; seconds count back over trading time; over 365 days must be asked in years.
+    bars N + 1; seconds count back over trading time; over 365 days must be asked in years, and
+    past 68 years it refuses, so years stop at MOST_YEARS and a short answer says so in the note.
+    Intraday bars past 86,400 s are asked in trading days of `session` seconds, counting only
+    whole bars in a day so a partial bar at the close never makes the request too short.
     """
     if period is not None:
         return PERIODS[period][0]
@@ -88,8 +109,29 @@ def history_duration(step: str, period: str | None, step_count: int | None) -> s
         seconds = step_count * STEPS[step][1]
         if seconds <= SECONDS_LIMIT:
             return f"{seconds} S"
-        count, unit, most, per_year = math.ceil(seconds / SESSION_SECONDS), "D", 365, DAYS_PER_YEAR
-    return f"{count} {unit}" if count <= most else f"{math.ceil((count + 1) / per_year)} Y"
+        per_day = max(1, session // STEPS[step][1])
+        count, unit, most, per_year = math.ceil(step_count / per_day), "D", 365, DAYS_PER_YEAR
+    return f"{count} {unit}" if count <= most else f"{min(math.ceil((count + 1) / per_year), MOST_YEARS)} Y"
+
+
+def larger_step(step: str, period: str, bars: int) -> str | None:
+    """The smallest step above `step` sure to hold a period that gave `bars` bars, within MAX_BARS.
+
+    Daily and longer: one bar per calendar day, week or 30 days of the period, plus one. Intraday:
+    the same trading time in longer bars, plus one partial bar per calendar day.
+    """
+    amount, unit = PERIODS[period][0].split()
+    days = int(amount) * CALENDAR_DAYS[unit]
+    names = list(STEPS)
+    for name in names[names.index(step) + 1 :]:
+        seconds = STEPS[name][1]
+        if seconds >= 86400:
+            most = days * 86400 // seconds + 1
+        else:
+            most = math.ceil(bars * STEPS[step][1] / seconds) + days + 1
+        if most <= MAX_BARS:
+            return name
+    return None
 
 
 def check_history_request(step: str, period: str | None, step_count: int | None, what: str) -> None:
@@ -121,28 +163,40 @@ def bar_time(when: date | datetime) -> str:
 
 
 def bar_to_dict(bar: BarData, volatility: bool = False) -> dict[str, Any]:
-    """One bar as JSON. Volatility bars have no volume; -1 (no value) becomes null."""
-    row: dict[str, Any] = {"time": bar_time(bar.date), "open": clean(bar.open), "high": clean(bar.high), "low": clean(bar.low), "close": clean(bar.close)}
+    """One bar as JSON. Volatility bars have no volume; a volume of -1 (no value) becomes null.
+
+    Prices keep -1.0: a spread or a future such as CL in 2020 can trade there.
+    """
+    row: dict[str, Any] = {"time": bar_time(bar.date), "open": price(bar.open), "high": price(bar.high), "low": price(bar.low), "close": price(bar.close)}
     if not volatility:
         row["volume"] = clean(bar.volume)
     return row
 
 
 async def history_bars(ib: Any, contract: Contract, duration: str, size: str, what: str, outside_rth: bool) -> list[BarData]:
-    """One historical request, no streaming. TWS refuses by sending no bars and an error code, so that text is kept."""
-    refused: list[str] = []
+    """One historical request, no streaming. TWS refuses by sending no bars and an error code, so that text is kept.
 
-    def on_error(_req_id: int, code: int, message: str, about: Contract | None) -> None:
-        if code < REFUSED_BELOW and about is not None and about.conId == contract.conId:
-            refused.append(f"TWS error {code}: {message}")
+    Errors are matched to this request by its reqId (`BarDataList.reqId`), so a concurrent call
+    about the same contract cannot lend its error, and an error with no contract attached still
+    counts. With none for this request, errors addressed to no request (reqId -1) explain an
+    empty answer instead.
+    """
+    errors: list[tuple[int, str]] = []
+
+    def on_error(req_id: int, code: int, message: str, _about: Contract | None) -> None:
+        if code < REFUSED_BELOW:
+            errors.append((req_id, f"TWS error {code}: {message}"))
 
     ib.errorEvent += on_error
     try:
         bars = await ib.reqHistoricalDataAsync(contract, "", duration, size, what, not outside_rth, keepUpToDate=False)
     finally:
         ib.errorEvent -= on_error
-    if not bars and refused:
-        raise HistoryError(f"TWS refused the history request for {contract.localSymbol or contract.symbol}. {' '.join(refused)}")
+    if not bars:
+        own = getattr(bars, "reqId", None)
+        refused = [text for req_id, text in errors if req_id == own] or [text for req_id, text in errors if req_id == -1]
+        if refused:
+            raise HistoryError(f"TWS refused the history request for {contract.localSymbol or contract.symbol}. {' '.join(refused)}")
     return list(bars or [])
 
 
@@ -165,11 +219,17 @@ async def price_history(  # noqa: PLR0913 - one argument per tool input
     details: ContractDetails = await contracts.resolve_underlying(ib, symbol, security_type, month, exchange)
     if details.contract is None:
         raise contracts.ContractError(f"TWS returned no contract for {symbol}.")
-    bars = await history_bars(ib, details.contract, history_duration(step, period, step_count), STEPS[step][0], what, outside_rth)
+    duration = history_duration(step, period, step_count, session_seconds(details, outside_rth))
+    bars = await history_bars(ib, details.contract, duration, STEPS[step][0], what, outside_rth)
     if step_count is not None:
         bars = bars[-step_count:]
     elif len(bars) > MAX_BARS:
-        raise HistoryError(f"TWS returned {len(bars)} bars, more than the {MAX_BARS} this tool returns. Use a larger step, a shorter period, or step_count.")
+        assert period is not None
+        bigger = larger_step(step, period, len(bars))
+        hint = f"A step of {bigger} should fit; or use" if bigger else "Use"
+        raise HistoryError(
+            f"TWS returned {len(bars)} bars, more than the {MAX_BARS} this tool returns. {hint} a shorter period, or step_count for the latest bars."
+        )
     volatility = what == "OPTION_IMPLIED_VOLATILITY"
     identity = contracts.details_to_dict(details)
     result: dict[str, Any] = {key: identity[key] for key in ("symbol", "local_symbol", "sec_type", "exchange", "contract_month", "multiplier")}
@@ -185,6 +245,13 @@ async def price_history(  # noqa: PLR0913 - one argument per tool input
     if notes:
         result["note"] = " ".join(notes)
     return result
+
+
+def price(value: Any) -> float | None:
+    """A TWS price as a float, or None when TWS sent nothing (None or NaN). -1.0 is a real price."""
+    if value is None or math.isnan(float(value)):
+        return None
+    return float(value)
 
 
 def clean(value: Any) -> float | None:

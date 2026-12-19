@@ -5,7 +5,7 @@ from collections.abc import Awaitable, Callable
 from datetime import UTC, date, datetime, timedelta
 from typing import Any
 
-from ib_async import AccountValue, BarData, Contract, ContractDetails, Ticker
+from ib_async import AccountValue, BarData, BarDataList, Contract, ContractDetails, Ticker
 
 ACCOUNT = "U1234567"
 
@@ -14,6 +14,15 @@ def _fut(sym: str, exch: str, local: str, month: str, last: str, mult: str, con_
     c = Contract(secType="FUT", symbol=sym, exchange=exch, localSymbol=local, lastTradeDateOrContractMonth=last, multiplier=mult, currency="USD", conId=con_id)
     c.tradingClass = tc or sym
     return ContractDetails(contract=c, contractMonth=month, longName=f"{sym} future")
+
+
+def _cl(local: str, month: str, last: str, con_id: int) -> ContractDetails:
+    """A CL month with a session schedule in the shape paper TWS sent on 2026-12-19; the times are made up."""
+    details = _fut("CL", "NYMEX", local, month, last, "1000", con_id)
+    details.timeZoneId = "US/Eastern"
+    details.liquidHours = "20250113:0900-20250113:1400;20250114:0900-20250114:1400;20250118:CLOSED"
+    details.tradingHours = "20250112:1800-20250113:1700;20250113:1800-20250114:1700;20250118:CLOSED"
+    return details
 
 
 def _stk(sym: str, exch: str, prim: str, cur: str, con_id: int) -> ContractDetails:
@@ -34,8 +43,8 @@ CONTRACT_DETAILS: dict[tuple[str, str, str], list[ContractDetails]] = {
         _fut("ES", "CME", "ESZ6", "202612", "20261218", "50", 400000004),
     ],
     ("FUT", "CL", "NYMEX"): [
-        _fut("CL", "NYMEX", "CLG7", "202702", "20270120", "1000", 400000007),
-        _fut("CL", "NYMEX", "CLF7", "202701", "20261221", "1000", 400000006),
+        _cl("CLG7", "202702", "20270120", 400000007),
+        _cl("CLF7", "202701", "20261221", 400000006),
     ],
     ("FUT", "NG", "NYMEX"): [_fut("NG", "NYMEX", "NGF27", "202701", "20261228", "10000", 400000008)],
     ("FUT", "SI", "COMEX"): [
@@ -109,6 +118,9 @@ class FakeIB:
         self.errorEvent = FakeEvent()
         self.history_asks: list[tuple[str, str, str, str, bool, bool]] = []  # (symbol, duration, bar size, what, useRTH, keepUpToDate)
         self.history: dict[tuple[str, str], list[BarData]] = {}  # overrides HISTORY per (local symbol or symbol, what)
+        self.refusals = dict(HISTORY_REFUSALS)  # (local symbol or symbol, what) -> (code, message, contract attached)
+        self.history_noise: list[tuple[int, int, str, Contract | None]] = []  # errors for other requests, sent before each answer
+        self._req_id = 20
 
     async def connectAsync(self, host: str, port: int, **kwargs: Any) -> "FakeIB":
         self.connect_args = {"host": host, "port": port, **kwargs}
@@ -173,20 +185,27 @@ class FakeIB:
         useRTH: bool,
         formatDate: int = 1,
         keepUpToDate: bool = False,
-    ) -> list[BarData]:
+    ) -> BarDataList:
         await self._maybe_hang("reqHistoricalDataAsync")
+        self._req_id += 1
+        bars = BarDataList()
+        bars.reqId = self._req_id  # like ib_async 3.1.0: the list carries the request's id, even when refused
         name = contract.localSymbol or contract.symbol
         self.history_asks.append((name, durationStr, barSizeSetting, whatToShow, useRTH, keepUpToDate))
+        for noise in self.history_noise:
+            self.errorEvent.emit(*noise)
         # Like paper TWS 2026-12-19: a refusal is an empty list plus an error event, never an exception.
-        if (name, whatToShow) in HISTORY_REFUSALS:
-            code, message = HISTORY_REFUSALS[(name, whatToShow)]
-            self.errorEvent.emit(20, 2106, "HMDS data farm connection is OK:ushmds", None)
-            self.errorEvent.emit(20, code, message, contract)
-            return []
+        if (name, whatToShow) in self.refusals:
+            code, message, attached = self.refusals[(name, whatToShow)]
+            self.errorEvent.emit(-1, 2106, "HMDS data farm connection is OK:ushmds", None)
+            self.errorEvent.emit(bars.reqId, code, message, contract if attached else None)
+            return bars
         if (name, whatToShow) in self.history:
-            return list(self.history[(name, whatToShow)])
+            bars.extend(self.history[(name, whatToShow)])
+            return bars
         intraday = not barSizeSetting.startswith(("1 day", "1 week", "1 month"))
-        return list(HISTORY.get((whatToShow, intraday), []))
+        bars.extend(HISTORY.get((whatToShow, intraday), []))
+        return bars
 
     async def reqContractDetailsAsync(self, contract: Contract) -> list[ContractDetails]:
         await self._maybe_hang("reqContractDetailsAsync")
@@ -325,7 +344,7 @@ HISTORY: dict[tuple[str, bool], list[BarData]] = {
         BarData(date=date(2025, 1, 16), open=0.2, high=0.22, low=0.17, close=0.19, volume=1.0, average=0.2, barCount=0),
     ],
 }
-# (local symbol or symbol, whatToShow) -> the error paper TWS sent with an empty list
-HISTORY_REFUSALS: dict[tuple[str, str], tuple[int, str]] = {
-    ("SPX", "MIDPOINT"): (162, "Historical Market Data Service error message:No historical market data for SPX/IND@CBOE MidPoint 1d"),
+# (local symbol or symbol, whatToShow) -> the error paper TWS sent with an empty list, and whether it named the contract
+HISTORY_REFUSALS: dict[tuple[str, str], tuple[int, str, bool]] = {
+    ("SPX", "MIDPOINT"): (162, "Historical Market Data Service error message:No historical market data for SPX/IND@CBOE MidPoint 1d", True),
 }
