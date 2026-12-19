@@ -112,7 +112,8 @@ async def test_get_option_chain_defaults(wired: FakeIB) -> None:
     assert not is_error
     rows = out["expirations"]
     assert len(rows) == 6 and rows[0]["date"] == "20261211" and len(rows[0]["contracts"]) == 21
-    assert rows[0]["contracts"][10] == {"strike": "7200"}
+    assert rows[0]["contracts"][10]["strike"] == "7200" and rows[0]["contracts"][10]["put_contract_id"] is None  # MS2E 7200: a call only
+    assert rows[0]["contracts"][10]["call_description"] == "MES (MS2E) Dec11'26 7200 Call Fut.Option(5) @CME"
 
 
 async def test_get_option_chain_unknown_class_is_readable(wired: FakeIB) -> None:

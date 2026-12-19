@@ -4,6 +4,7 @@ import asyncio
 from datetime import date
 
 import pytest
+from ib_async import Contract, ContractDetails
 
 from ngv_tws_mcp import contracts
 from tests import fake_ib
@@ -121,13 +122,15 @@ IBKR_EXPIRATION = {"id", "date", "regular", "trading_class"}  # get_option_param
 IBKR_PARAMETERS = {"exchanges", "current_exchange", "expirations", "current_expiration"}  # get_option_parameters
 IBKR_DATA = {"currency", "exchange", "contracts"}  # get_option_data
 IBKR_CONTRACT = {"strike", "call_contract_id_ex", "call_contract_id", "call_description", "put_contract_id_ex", "put_contract_id", "put_description"}
-# Left out on purpose; see docs/tws-findings.md. Ids: kept out of output, Weston to confirm.
-LEFT_OUT_IDS = {"id", "current_expiration", "call_contract_id_ex", "call_contract_id", "put_contract_id_ex", "put_contract_id"}
-# regular: no TWS field tells a monthly from a weekly. The descriptions: TWS has the parts in option contract
-# details, but that is one request per expiry (about 5 s each after the first) and the connector's text format
-# is unknown, so ours would be a guess under IBKR's name. exchanges: a different value under the same name.
-LEFT_OUT_NO_SOURCE = {"regular", "call_description", "put_description", "exchanges"}
+# Left out on purpose; see docs/tws-findings.md.
+# regular: no TWS field says monthly; a rule from class names and dates matched every row seen, but Weston chose
+# to skip it (2026-12-19). id and current_expiration: IBKR composes them from TWS values plus regular, so they
+# wait on that decision. *_contract_id_ex: skipped by Weston for now. exchanges: a different value under the same name.
+LEFT_OUT_IDS = {"id", "current_expiration", "call_contract_id_ex", "put_contract_id_ex"}
+LEFT_OUT_NO_SOURCE = {"regular", "exchanges"}
 LEFT_OUT = LEFT_OUT_IDS | LEFT_OUT_NO_SOURCE
+# Returned since 2026-12-19, by Weston's decision: the numeric ids and IBKR's description text, from TWS contract details.
+RETURNED = {"call_contract_id", "put_contract_id", "call_description", "put_description"}
 
 
 async def test_option_chain_has_the_ibkr_connector_fields(fake: FakeIB) -> None:
@@ -142,8 +145,10 @@ async def test_option_chain_has_the_ibkr_connector_fields(fake: FakeIB) -> None:
         assert set(row) - theirs_row == {"days_to_expiry", "multiplier", "underlying", "underlying_price", "strikes_verified"}
         for contract in row["contracts"]:
             assert set(contract) == IBKR_CONTRACT - LEFT_OUT
+            assert RETURNED <= set(contract)
     named = set(out) | {key for row in out["expirations"] for key in row} | {key for row in out["expirations"] for c in row["contracts"] for key in c}
     assert named.isdisjoint(LEFT_OUT)
+    assert any(row["contracts"] for row in out["expirations"])  # the contract fields were checked on at least one row
 
 
 async def test_option_chain_walks_futures_months_nearest_first(fake: FakeIB) -> None:
@@ -171,8 +176,17 @@ async def test_option_chain_strike_window(fake: FakeIB) -> None:
     strikes = [c["strike"] for c in rows[0]["contracts"]]
     assert len(strikes) == 21 and strikes[0] == "6950" and strikes[10] == "7200" and strikes[-1] == "7450"
     assert [c["strike"] for c in rows[1]["contracts"]][::8] == ["7000", "7200", "7400"]  # clipped at the list's ends
+    assert len(fake.option_requests) == 21 + 17 and {c.right for c in fake.option_requests} == {""}  # one request per strike, both rights
     narrow = (await contracts.option_chains(fake, "MES", strikes_around_atm=0))["expirations"]
-    assert [r["contracts"] for r in narrow[:1]] == [[{"strike": "7200"}]]
+    assert narrow[0]["contracts"] == [  # MS2E's 7200 is listed with a call only
+        {
+            "strike": "7200",
+            "call_contract_id": fake_ib.option_con_id("MS2E", "20261211", 7200.0, "C"),
+            "call_description": "MES (MS2E) Dec11'26 7200 Call Fut.Option(5) @CME",
+            "put_contract_id": None,
+            "put_description": None,
+        }
+    ]
 
 
 async def test_option_chain_expiry_cap_keeps_the_nearest(fake: FakeIB) -> None:
@@ -231,14 +245,110 @@ async def test_option_chain_stock_uses_smart_only(fake: FakeIB) -> None:
     assert (out["sec_type"], out["exchange"], out["currency"]) == ("OPT", "SMART", "USD")
     rows = out["expirations"]
     assert [r["date"] for r in rows] == ["20261211", "20261218", "20261224", "20270115"]  # not repeated per exchange
-    assert rows[0]["multiplier"] == 100.0 and rows[0]["underlying"] == "AAPL" and not rows[0]["strikes_verified"]
-    assert [c["strike"] for c in rows[0]["contracts"]] == ["345", "347.5", "350"]
+    assert rows[0]["multiplier"] == 100.0 and rows[0]["underlying"] == "AAPL" and all(r["strikes_verified"] for r in rows)
+    assert [c["strike"] for c in rows[0]["contracts"]] == ["345", "350"]  # 347.5 is listed but has no contract on Dec 11
+    assert [c["strike"] for c in rows[1]["contracts"]] == ["345", "347.5", "350"]
     assert fake.chain_requests == [("AAPL", "", "STK", 345678901)]
 
 
-async def test_option_chain_returns_no_con_ids(fake: FakeIB) -> None:
-    text = repr(await contracts.option_chains(fake, "MES")) + repr(await contracts.option_chains(fake, "AAPL"))
-    assert not any(str(con_id) in text for con_id in (400000002, 400000003, 345678901))
+async def test_option_chain_returns_no_underlying_con_ids(fake: FakeIB) -> None:
+    outs = [await contracts.option_chains(fake, "MES"), await contracts.option_chains(fake, "AAPL")]
+    for out in outs:  # the option contract ids are returned on purpose; nothing else carries a conId
+        for row in out["expirations"]:
+            row["contracts"] = [{k: v for k, v in c.items() if not k.endswith("_contract_id")} for c in row["contracts"]]
+    assert not any(str(con_id) in repr(outs) for con_id in (400000002, 400000003, 345678901, *fake_ib.OPTION_IDS.values()))
+
+
+async def test_option_chain_future_ids_and_descriptions(fake: FakeIB) -> None:
+    rows = (await contracts.option_chains(fake, "CL", month="202702", strikes_around_atm=0))["expirations"]
+    assert [(r["trading_class"], r["contracts"]) for r in rows] == [
+        (
+            tc,
+            [
+                {
+                    "strike": "57",
+                    "call_contract_id": fake_ib.option_con_id(tc, expiry, 57.0, "C"),
+                    "call_description": f"CL ({tc}) {when} 57 Call Fut.Option(1000) @NYMEX",
+                    "put_contract_id": fake_ib.option_con_id(tc, expiry, 57.0, "P"),
+                    "put_description": f"CL ({tc}) {when} 57 Put Fut.Option(1000) @NYMEX",
+                }
+            ],
+        )
+        for tc, expiry, when in (("LO2", "20270108", "Jan08'27"), ("LO", "20270114", "Feb'27"))  # LO settles into Feb: month form
+    ]
+    assert all(isinstance(c["call_contract_id"], int) for r in rows for c in r["contracts"])  # a JSON number, as IBKR sends
+
+
+async def test_option_chain_stock_ids_and_descriptions(fake: FakeIB) -> None:
+    row = (await contracts.option_chains(fake, "AAPL", strikes_around_atm=0))["expirations"][1]
+    assert row["contracts"] == [
+        {
+            "strike": "347.5",
+            "call_contract_id": fake_ib.option_con_id("AAPL", "20261218", 347.5, "C"),
+            "call_description": "AAPL DEC 18 '26 347.5 Call",
+            "put_contract_id": fake_ib.option_con_id("AAPL", "20261218", 347.5, "P"),
+            "put_description": "AAPL DEC 18 '26 347.5 Put",
+        }
+    ]
+
+
+async def test_option_chain_late_contracts_give_nulls_and_a_note_inside_the_budget(fake: FakeIB) -> None:
+    fake.silent_option_classes.add("AAPL")
+    loop = asyncio.get_running_loop()
+    start = loop.time()
+    out = await contracts.option_chains(fake, "AAPL", max_expiries=2, strikes_around_atm=1, budget=0.5)
+    assert loop.time() - start < 0.5
+    rows = out["expirations"]
+    assert [c["strike"] for c in rows[0]["contracts"]] == ["345", "347.5", "350"]  # listed strikes kept, unchecked
+    assert not any(r["strikes_verified"] for r in rows)
+    assert {v for r in rows for c in r["contracts"] for k, v in c.items() if k != "strike"} == {None}
+    assert "TWS did not send every option contract for AAPL 20261211, AAPL 20261218 within" in out["note"]
+    assert "Where strikes_verified is false" in out["note"]
+    assert not any(str(con_id) in out["note"] for con_id in fake_ib.OPTION_IDS.values())
+
+
+async def test_option_chain_one_late_class_keeps_the_others_ids(fake: FakeIB) -> None:
+    fake.silent_option_classes.add("MS2E")
+    out = await contracts.option_chains(fake, "MES", max_expiries=2, strikes_around_atm=0, budget=0.5)
+    ms2e, ms2a = out["expirations"]
+    assert ms2e["contracts"] == [{"strike": "7200", "call_contract_id": None, "call_description": None, "put_contract_id": None, "put_description": None}]
+    assert ms2e["strikes_verified"]  # the class lists this one expiry, so its strike list is the date's
+    assert ms2a["contracts"][0]["call_description"] == "MES (MS2A) Dec14'26 7200 Call Fut.Option(5) @CME"
+    assert "for MS2E 20261211 within" in out["note"] and "MS2A" not in out["note"]
+
+
+async def test_option_chain_unverified_description_is_null_with_a_note(fake: FakeIB, monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setitem(fake_ib.CHAINS, 345678901, [fake_ib._chain("SMART", 345678901, "AAPL", "10", ["20261218"], fake_ib._AAPL)])
+    out = await contracts.option_chains(fake, "AAPL", strikes_around_atm=0)
+    (contract,) = out["expirations"][0]["contracts"]
+    assert contract["call_contract_id"] and contract["put_contract_id"] and contract["call_description"] is None and contract["put_description"] is None
+    assert "A null description beside a contract id means IBKR's text for that kind of contract has not been verified" in out["note"]
+    assert not any(str(con_id) in out["note"] for con_id in fake_ib.OPTION_IDS.values())
+
+
+def _details(sec_type: str, symbol: str, tc: str, expiry: str, strike: float, right: str, mult: str, exch: str, month: str = "") -> ContractDetails:
+    c = Contract(
+        secType=sec_type, symbol=symbol, tradingClass=tc, lastTradeDateOrContractMonth=expiry, strike=strike, right=right, multiplier=mult, exchange=exch
+    )
+    return ContractDetails(contract=c, contractMonth=month or expiry[:6])
+
+
+@pytest.mark.parametrize(
+    ("details", "text"),
+    [  # the shapes the connector showed on paper, 2026-12-19, with made-up strikes
+        (_details("FOP", "MES", "MS4E", "20261224", 6800.0, "C", "5", "CME"), "MES (MS4E) Dec24'26 6800 Call Fut.Option(5) @CME"),
+        (_details("FOP", "ES", "EW3", "20270115", 6812.5, "P", "50", "CME"), "ES (EW3) Jan15'27 6812.5 Put Fut.Option(50) @CME"),
+        (_details("FOP", "CL", "LO", "20270114", 55.5, "C", "1000", "NYMEX", "202702"), "CL (LO) Feb'27 55.5 Call Fut.Option(1000) @NYMEX"),
+        (_details("FOP", "ZN", "OZN", "20261224", 112.25, "P", "1000", "CBOT", "202701"), "ZN (OZN) Jan'27 112.25 Put Fut.Option(1000) @CBOT"),
+        (_details("FOP", "GC", "OG", "20261224", 4000.0, "C", "100", "COMEX", "202701"), "GC (OG) Jan'27 4000 Call Fut.Option @COMEX"),
+        (_details("OPT", "AAPL", "AAPL", "20270108", 345.0, "C", "100", "SMART"), "AAPL JAN 08 '27 345 Call"),
+        (_details("OPT", "NVDA", "2NVDA", "20270115", 142.5, "P", "100", "SMART"), "NVDA (2NVDA) JAN 15 '27 142.5 Put"),
+        (_details("OPT", "XYZ", "XYZ", "20270115", 10.0, "C", "10", "SMART"), None),  # never seen: not guessed
+        (_details("FOP", "MES", "MS4E", "20261224", 6800.0, "", "5", "CME"), None),  # no right
+    ],
+)
+def test_option_description_matches_the_connector(details: ContractDetails, text: str | None) -> None:
+    assert contracts.option_description(details) == text
 
 
 async def test_option_chain_one_silent_month_keeps_the_others_strikes(fake: FakeIB) -> None:

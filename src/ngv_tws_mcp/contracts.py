@@ -11,6 +11,7 @@ from datetime import date, datetime
 from typing import Any
 
 from ib_async import Contract, ContractDetails, Future, Index, Stock
+from ib_async.contract import FuturesOption, Option
 from ib_async.objects import OptionChain
 
 from ngv_tws_mcp import marketdata
@@ -70,6 +71,13 @@ MONTH_HELP = "Use 202603, 2026-03, Mar26, H6, MESH6 or front."
 MAX_FUTURES_WALKED = 12
 # Of the request timeout, the share kept back for building the answer (at most one second).
 BUDGET_SPARE = 0.1
+# Option contract ids and descriptions come from one contract-details request per strike in the window (both
+# rights). On paper TWS (2026-12-19) each took about 0.06 s and 126 sent together (six 21-strike windows) 3.5 s,
+# paced by ib_async's 45-requests-a-second throttle; a whole expiry in one request took about 5 s, every time.
+# The chain wait leaves at least ID_WAIT seconds for them, and at most IDS_IN_FLIGHT go out at once, so a request
+# cut off by the time budget leaves few behind it in the throttle.
+ID_WAIT = 4.0
+IDS_IN_FLIGHT = 16
 MAX_EXPIRIES = 50
 MAX_STRIKES_AROUND_ATM = 100
 
@@ -256,6 +264,37 @@ def strike_text(strike: float) -> str:
     return f"{strike:.10f}".rstrip("0").rstrip(".")
 
 
+_MONTHS = ("Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec")
+_RIGHTS = {"C": "Call", "P": "Put"}
+
+
+def option_description(d: ContractDetails) -> str | None:
+    """An option's description in the hosted IBKR connector's text, built from its TWS contract details; None where unverified.
+
+    Compared with the connector on paper, 2026-12-19 (see docs/tws-findings.md):
+    - FOP: "ES (EW3) Jan15'27 6800 Call Fut.Option(50) @CME". When the option's contract month differs from its
+      expiry month, the month replaces the date: CL's LO expiring Jan 14 is "CL (LO) Feb'27 ...". The multiplier in
+      parentheses is left out when it is 100 (GC: "GC (OG) Jan'27 4000 Call Fut.Option @COMEX").
+    - OPT: "AAPL JAN 08 '27 345 Call", with the class in parentheses when it is not the symbol ("NVDA (2NVDA) ...").
+      A stock option whose multiplier is not 100 was never seen, so its text is unknown and None is returned.
+    """
+    c = d.contract
+    if c is None or c.right not in _RIGHTS or len(c.lastTradeDateOrContractMonth) < 8:
+        return None
+    expiry, right = c.lastTradeDateOrContractMonth[:8], _RIGHTS[c.right]
+    year, month, day = expiry[2:4], _MONTHS[int(expiry[4:6]) - 1], expiry[6:8]
+    multiplier = _as_float(c.multiplier)
+    if c.secType == "FOP" and multiplier is not None:
+        cm = d.contractMonth or expiry[:6]
+        when = f"{month}{day}'{year}" if cm == expiry[:6] else f"{_MONTHS[int(cm[4:6]) - 1]}'{cm[2:4]}"
+        size = "" if multiplier == 100 else f"({strike_text(multiplier)})"
+        return f"{c.symbol} ({c.tradingClass}) {when} {strike_text(c.strike)} {right} Fut.Option{size} @{c.exchange}"
+    if c.secType == "OPT" and multiplier == 100:
+        name = c.symbol if c.tradingClass in ("", c.symbol) else f"{c.symbol} ({c.tradingClass})"
+        return f"{name} {month.upper()} {day} '{year} {strike_text(c.strike)} {right}"
+    return None
+
+
 def strike_window(strikes: list[float], price: float | None, each_side: int) -> list[float]:
     """The listed strike nearest price and each_side strikes on either side; none without a price."""
     if price is None or not strikes:
@@ -355,17 +394,74 @@ def _no_listings(sym: str, walked: list[Contract], wanted: str | None, seen: set
     return f"TWS lists no unexpired options for {sym} on {where}.{later} Try a later month."
 
 
-def _chain_note(unpriced: list[str], price_wait: float, rows: list[dict[str, Any]], stopped: str | None) -> str | None:
+def _option_at(x: _Listing, strike: float) -> Contract:
+    """Both rights of one strike of a listing, as a contract-details request."""
+    kind = FuturesOption if x.underlying.secType == "FUT" else Option
+    return kind(x.underlying.symbol, x.expiry, strike, "", x.chain.exchange, currency=x.underlying.currency, tradingClass=x.chain.tradingClass)
+
+
+async def _details_within(ib: Any, wanted: list[Contract], seconds: float | None) -> list[list[ContractDetails] | None]:
+    """Contract details for each request, at most IDS_IN_FLIGHT at once; None for each one not answered within seconds."""
+    answers: list[list[ContractDetails] | None] = [None] * len(wanted)
+    queue = iter(enumerate(wanted))
+
+    async def worker() -> None:
+        for i, contract in queue:
+            answers[i] = list(await ib.reqContractDetailsAsync(contract))
+
+    workers = [asyncio.ensure_future(worker()) for _ in range(min(IDS_IN_FLIGHT, len(wanted)))]
+    if workers:
+        try:
+            done, _ = await asyncio.wait(workers, timeout=seconds)
+        finally:
+            for w in workers:
+                if not w.done():
+                    w.cancel()
+        for w in done:
+            w.result()  # a worker that failed raises here
+    return answers
+
+
+def _contract_row(x: _Listing, strike: float, details: list[ContractDetails] | None) -> dict[str, Any] | None:
+    """One strike in IBKR's contracts[] shape. None when TWS answered with no contract at that strike on that date.
+
+    details None means TWS did not answer in time: the listed strike stays, with null ids and descriptions.
+    """
+    row: dict[str, Any] = {"strike": strike_text(strike)}
+    found: dict[str, list[ContractDetails]] = {"C": [], "P": []}
+    for d in details or []:
+        c = d.contract
+        if c and c.right in found and c.lastTradeDateOrContractMonth[:8] == x.expiry[:8] and c.tradingClass == x.chain.tradingClass:
+            found[c.right].append(d)
+    if details is not None and not (found["C"] or found["P"]):
+        return None
+    for right, side in (("C", "call"), ("P", "put")):
+        only = found[right][0] if len(found[right]) == 1 else None  # never pick one of several matches
+        row[f"{side}_contract_id"] = only.contract.conId if only and only.contract else None
+        row[f"{side}_description"] = option_description(only) if only else None
+    return row
+
+
+def _chain_note(  # noqa: PLR0913 - one sentence per thing the caller should know
+    unpriced: list[str], price_wait: float, rows: list[dict[str, Any]], stopped: str | None, unanswered: list[str], id_wait: float
+) -> str | None:
     notes = [f"{stopped}, so the walk stopped there; later expirations may be missing."] if stopped else []
     if unpriced:
         notes.append(
             f"TWS sent no price for {', '.join(unpriced)} within {round(price_wait, 2):g} seconds (the market may be closed), "
             "so those expirations list no strikes. The strike window is never centred on a guess."
         )
+    if unanswered:
+        notes.append(
+            f"TWS did not send every option contract for {', '.join(unanswered)} within {round(id_wait, 2):g} seconds, "
+            "so the strikes it did not answer for are listed ones with null contract ids and descriptions."
+        )
     if any(not row["strikes_verified"] and row["contracts"] for row in rows):
         notes.append(
             "Where strikes_verified is false, the class lists several expirations and shares one strike list across them; some strikes may have no contract on that date."
         )
+    if any(c[f"{side}_contract_id"] and not c[f"{side}_description"] for row in rows for c in row["contracts"] for side in ("call", "put")):
+        notes.append("A null description beside a contract id means IBKR's text for that kind of contract has not been verified, so none is given.")
     return " ".join(notes) or None
 
 
@@ -384,12 +480,15 @@ async def option_chains(  # noqa: PLR0913 - the session, the tool's five inputs,
     Paper TWS (2026-12-19) lists a futures option chain per futures month: a month's chain holds only
     the options that settle into it, and the front month's can be empty. With month omitted, the chains
     of up to MAX_FUTURES_WALKED months are requested together and the nearest max_expiries listings kept.
-    A chain's strike list is shared across its expirations, so strikes are verified for an expiry only
-    when its class lists that one expiry.
+    A chain's strike list is shared across its expirations, so each strike in the window is then asked
+    for its real contracts (one contract-details request per strike, both rights): those give the call
+    and put contract ids and descriptions, strikes with no contract on that date drop out, and the row's
+    strikes_verified becomes true. Where those answers are late the listed strikes stay, with null ids
+    and descriptions, and strikes_verified is true only when the class lists that one expiry.
 
     budget is the caller's timeout in seconds. The chain requests stop in time to leave room for the
-    price wait, and the price wait never runs past the budget: a slow TWS gives fewer rows or no
-    strikes, with a note, rather than a timeout. With no budget nothing is cut short.
+    price wait and the contract requests, and neither runs past the budget: a slow TWS gives fewer rows,
+    no strikes or null ids, with a note, rather than a timeout. With no budget nothing is cut short.
 
     A row stays listed through its expiry date, with days_to_expiry 0, even after that day's last trade
     time: the chain carries no time of day, and reading it would take a contract-details request per expiry.
@@ -405,26 +504,37 @@ async def option_chains(  # noqa: PLR0913 - the session, the tool's five inputs,
     sym = normalize_symbol(symbol)
     wanted = trading_class.strip().upper() if trading_class else None
     unders = await _underlyings(ib, sym, month)
-    chain_wait = None if deadline is None else left() - min(price_wait, left() / 2)
+    chain_wait = None if deadline is None else left() - min(price_wait + ID_WAIT, left() / 2)
     answered = await _chains_in_time(ib, unders, chain_wait)
     listings, walked, stopped = _listings(sym, unders, answered, wanted, max_expiries, chain_wait)
 
     price_wait = min(price_wait, left())
     priced = sorted({x.walk for x in listings})
     prices = dict(zip(priced, await marketdata.prices_within(ib, [walked[w] for w in priced], price_wait), strict=True))
-    rows = [
-        {
-            "date": x.expiry,
-            "trading_class": x.chain.tradingClass,
-            "days_to_expiry": (datetime.strptime(x.expiry[:8], "%Y%m%d").date() - today()).days,
-            "multiplier": _as_float(x.chain.multiplier),
-            "underlying": _name(x.underlying),
-            "underlying_price": prices[x.walk],
-            "strikes_verified": len(set(x.chain.expirations)) == 1,
-            "contracts": [{"strike": strike_text(k)} for k in strike_window(x.chain.strikes, prices[x.walk], strikes_around_atm)],
-        }
-        for x in listings
-    ]
+
+    windows = [strike_window(x.chain.strikes, prices[x.walk], strikes_around_atm) for x in listings]
+    id_wait = left()
+    flat = await _details_within(ib, [_option_at(x, k) for x, ks in zip(listings, windows, strict=True) for k in ks], None if deadline is None else id_wait)
+    rows: list[dict[str, Any]] = []
+    unanswered: list[str] = []
+    for x, ks in zip(listings, windows, strict=True):
+        details, flat = flat[: len(ks)], flat[len(ks) :]
+        strikes = [row for k, d in zip(ks, details, strict=True) if (row := _contract_row(x, k, d)) is not None]
+        complete = bool(ks) and all(d is not None for d in details)
+        if ks and not complete:
+            unanswered.append(f"{x.chain.tradingClass} {x.expiry}")
+        rows.append(
+            {
+                "date": x.expiry,
+                "trading_class": x.chain.tradingClass,
+                "days_to_expiry": (datetime.strptime(x.expiry[:8], "%Y%m%d").date() - today()).days,
+                "multiplier": _as_float(x.chain.multiplier),
+                "underlying": _name(x.underlying),
+                "underlying_price": prices[x.walk],
+                "strikes_verified": complete or len(set(x.chain.expirations)) == 1,
+                "contracts": strikes,
+            }
+        )
     first = listings[0]
     result: dict[str, Any] = {
         "symbol": sym,
@@ -434,7 +544,7 @@ async def option_chains(  # noqa: PLR0913 - the session, the tool's five inputs,
         "currency": first.underlying.currency,
         "expirations": rows,
     }
-    note = _chain_note([_name(walked[w]) for w in priced if prices[w] is None], price_wait, rows, stopped)
+    note = _chain_note([_name(walked[w]) for w in priced if prices[w] is None], price_wait, rows, stopped, unanswered, id_wait)
     if note:
         result["note"] = note
     return result

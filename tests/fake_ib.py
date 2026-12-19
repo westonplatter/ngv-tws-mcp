@@ -53,6 +53,61 @@ CHAINS: dict[int, list[OptionChain]] = {
 }
 
 
+# Option contract details, in the shape paper TWS sent on 2026-12-19: a request with a strike and no right
+# answers with the call and the put; a strike with no contract that date answers with none (error 200 on
+# TWS). The contract month is the expiry month, except for classes such as CL's LO, whose month is the
+# future's (Jan 14 expiry, 202702). The multiplier is the chain's. Where a class lists several expirations,
+# not every listed strike is real on each: AAPL's Dec 11 has whole fives only, and MS2E's 7200 has a call only.
+CONTRACT_MONTHS: dict[tuple[str, str], str] = {("LO", "20270114"): "202702", ("LO", "20270217"): "202703"}
+REAL_STRIKES: dict[tuple[str, str], set[float]] = {("AAPL", "20261211"): {k for k in _AAPL if k % 5 == 0}}
+ONE_SIDED: dict[tuple[str, str, float], str] = {("MS2E", "20261211", 7200.0): "C"}
+# Option conIds are handed out at run time, one per (class, expiry, strike, right), continuing the anonymized
+# series 100 past its first value; no literal beyond the scanner's allowlist is needed.
+OPTION_IDS: dict[tuple[str, str, float, str], int] = {}
+
+
+def option_con_id(tc: str, expiry: str, strike: float, right: str) -> int:
+    return OPTION_IDS.setdefault((tc, expiry, strike, right), 400000001 + 100 + len(OPTION_IDS))
+
+
+def _underlying(con_id: int) -> Contract | None:
+    return next((d.contract for rows in CONTRACT_DETAILS.values() for d in rows if d.contract and d.contract.conId == con_id), None)
+
+
+def option_details(wanted: Contract) -> list[ContractDetails]:
+    """The option contracts at one (class, expiry, strike), from the chains above."""
+    tc, expiry, strike = wanted.tradingClass, wanted.lastTradeDateOrContractMonth, wanted.strike
+    for chains in CHAINS.values():
+        for ch in chains:
+            if ch.tradingClass != tc or ch.exchange != wanted.exchange or expiry not in ch.expirations:
+                continue
+            if strike not in ch.strikes or strike not in REAL_STRIKES.get((tc, expiry), {strike}):
+                return []
+            under = _underlying(ch.underlyingConId)
+            rights = ONE_SIDED.get((tc, expiry, strike), "CP")
+            return [_option(wanted, ch.multiplier, right, under) for right in rights if wanted.right in ("", right)]
+    return []
+
+
+def _option(wanted: Contract, mult: str, right: str, under: Contract | None) -> ContractDetails:
+    tc, expiry = wanted.tradingClass, wanted.lastTradeDateOrContractMonth
+    c = Contract(
+        secType=wanted.secType,
+        symbol=wanted.symbol,
+        lastTradeDateOrContractMonth=expiry,
+        strike=wanted.strike,
+        right=right,
+        multiplier=mult,
+        exchange=wanted.exchange,
+        currency="USD",
+        localSymbol=f"{tc} {expiry} {right}{wanted.strike:g}",
+        tradingClass=tc,
+        conId=option_con_id(tc, expiry, wanted.strike, right),
+    )
+    month = CONTRACT_MONTHS.get((tc, expiry), expiry[:6])
+    return ContractDetails(contract=c, contractMonth=month, underConId=under.conId if under else 0, underSymbol=under.localSymbol if under else "")
+
+
 def _fut(sym: str, exch: str, local: str, month: str, last: str, mult: str, con_id: int, tc: str | None = None) -> ContractDetails:
     c = Contract(secType="FUT", symbol=sym, exchange=exch, localSymbol=local, lastTradeDateOrContractMonth=last, multiplier=mult, currency="USD", conId=con_id)
     c.tradingClass = tc or sym
@@ -128,6 +183,8 @@ class FakeIB:
         self.hang: set[str] = set()  # method names that never answer, like TWS with no error code
         self.silent_tickers: set[str] = set()  # local symbols whose snapshot never answers
         self.silent_chains: set[int] = set()  # underlying conIds whose chain request never answers
+        self.silent_option_classes: set[str] = set()  # option trading classes whose contract details never answer
+        self.option_requests: list[Contract] = []  # every option contract-details request, in order
         self.updates_for: list[str] = []  # every account-updates request, in order
         self.streaming: str | None = None  # the one account TWS streams updates for
         self.in_flight: str | None = None  # the account whose download has not ended yet
@@ -192,6 +249,11 @@ class FakeIB:
 
     async def reqContractDetailsAsync(self, contract: Contract) -> list[ContractDetails]:
         await self._maybe_hang("reqContractDetailsAsync")
+        if contract.secType in ("FOP", "OPT"):
+            self.option_requests.append(contract)
+            if contract.tradingClass in self.silent_option_classes:
+                await asyncio.Event().wait()
+            return option_details(contract)
         self.requests.append(contract)
         return list(CONTRACT_DETAILS.get((contract.secType, contract.symbol, contract.exchange), []))
 

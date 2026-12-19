@@ -9,6 +9,7 @@ anonymize it before it goes into a file in this repository.
     uv run python scripts/probe.py raw history [SYMBOL ...]
     uv run python scripts/probe.py raw options [SYMBOL ...]
     uv run python scripts/probe.py raw chain [SYMBOL ...]
+    uv run python scripts/probe.py raw ids [SYMBOL ...]
 
 `raw` shows what TWS itself returns before a tool is written. It prints no conIds
 and replaces account ids, so its output can be pasted to whoever is writing the tool.
@@ -394,7 +395,58 @@ async def raw_options(ib: Any, errors: list[tuple[int, str]], symbols: list[str]
         show()
 
 
-RAW = {"balances": raw_balances, "history": raw_history, "options": raw_options, "chain": raw_chain}
+async def details_timed(ib: Any, wanted: list[Contract], together: bool) -> tuple[list[int], float]:
+    """Contract-details rows per request and the total seconds, sent together or one at a time."""
+    start = time.perf_counter()
+    if together:
+        answers = await asyncio.wait_for(asyncio.gather(*(ib.reqContractDetailsAsync(c) for c in wanted)), RAW_WAIT * 2)
+    else:
+        answers = [await asyncio.wait_for(ib.reqContractDetailsAsync(c), RAW_WAIT) for c in wanted]
+    return [len(a) for a in answers], time.perf_counter() - start
+
+
+async def raw_ids(ib: Any, errors: list[tuple[int, str]], symbols: list[str]) -> None:
+    """Contract ids and descriptions for get_option_chain: what option contract details cost, whole expiry against strike window."""
+    today = date.today().strftime("%Y%m%d")
+    for symbol in symbols:
+        root = contracts.normalize_symbol(symbol)
+        fut = contracts.detect_sec_type(root) == "FUT"
+        kind = FuturesOption if fut else Option
+        unders = await chain_underlyings(ib, root, fut)
+        chains = [c for u in unders for c in await contracts._option_chains_on(ib, u)]
+        pairs = sorted((e, c.tradingClass, c) for c in chains for e in c.expirations if e >= today)[:8]
+        show(f"{root} ({'FOP' if fut else 'OPT'}): {len(pairs)} nearest listings {[f'{tc} {e}' for e, tc, _ in pairs]}")
+
+        def whole(e: str, tc: str, ch: Any) -> Contract:
+            return kind(root, e, exchange=ch.exchange, currency="USD", tradingClass=tc)
+
+        def window(e: str, tc: str, ch: Any) -> list[Contract]:
+            ks = sorted(ch.strikes)
+            mid = len(ks) // 2  # the probe centres on the middle strike: no price is needed to time the requests
+            return [kind(root, e, k, "", ch.exchange, currency="USD", tradingClass=tc) for k in ks[max(mid - 10, 0) : mid + 11]]
+
+        try:
+            for label, wanted, together in (
+                ("whole expiry, one at a time, 2 listings", [whole(*p) for p in pairs[0:2]], False),
+                ("whole expiry, together, 4 listings", [whole(*p) for p in pairs[2:6]], True),
+                ("whole expiry repeated (first listing)", [whole(*pairs[0])], False),
+                ("21-strike window, together (no right)", window(*pairs[6]) if len(pairs) > 6 else [], True),
+                ("21-strike window, one at a time (no right)", window(*pairs[7]) if len(pairs) > 7 else [], False),
+                ("21-strike window repeated, together", window(*pairs[6]) if len(pairs) > 6 else [], True),
+                ("six 21-strike windows together (126 requests)", [c for p in pairs[0:6] for c in window(*p)], True),
+            ):
+                if not wanted:
+                    continue
+                counts, secs = await details_timed(ib, wanted, together)
+                show(f"  {label}: {len(wanted)} request(s), rows {counts if len(counts) <= 6 else f'{sum(counts)} in all'}, {secs:.2f}s")
+                flush_errors(errors)
+        except TimeoutError:
+            show(f"  stopped: a request got no reply within {RAW_WAIT:g}s")
+            flush_errors(errors)
+        show()
+
+
+RAW = {"balances": raw_balances, "history": raw_history, "options": raw_options, "chain": raw_chain, "ids": raw_ids}
 
 
 async def raw(what: str, symbols: list[str]) -> int:

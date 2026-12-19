@@ -105,15 +105,21 @@ async def get_option_chain(
     max_expiries: int = 6,
     strikes_around_atm: int = 10,
 ) -> dict[str, Any]:
-    """List option expirations for a future or a stock, nearest first, each with its trading class, days to expiry, multiplier and the strikes nearest the underlying price. No prices or Greeks: use get_option_quotes.
+    """List option expirations for a future or a stock, nearest first, each with its trading class, days to expiry, multiplier and the strikes nearest the underlying price, with call and put contract ids and descriptions. No prices or Greeks: use get_option_quotes.
 
     Field names follow the hosted IBKR connector (date as YYYYMMDD, trading_class, exchange, currency, and
-    contracts rows whose strike is a string). Ours on top: days_to_expiry, multiplier, underlying,
-    underlying_price (last, else mid, else close) and strikes_verified. A class's strike list is shared
-    across its expirations, so strikes_verified is false when the class lists several expirations: some of
-    those strikes may have no contract on that date. With no underlying price (market closed), expirations
-    come back with no strikes and a note. If TWS is slow to send a later month's chain, the walk stops
-    there and the note says so. Contract ids and IBKR's regular (monthly) flag are not returned.
+    contracts rows with strike as a string, call_contract_id, call_description, put_contract_id and
+    put_description). Ours on top: days_to_expiry, multiplier, underlying, underlying_price (last, else
+    mid, else close) and strikes_verified. Each strike in the window is checked against TWS: strikes with
+    no contract on that date drop out, a side with no contract is null, and strikes_verified is true. If
+    TWS is slow to answer, the listed strikes stay with null ids and descriptions, strikes_verified is
+    true only when the class lists that one expiry, and the note says so. With no underlying price
+    (market closed), expirations come back with no strikes and a note. If TWS is slow to send a later
+    month's chain, the walk stops there and the note says so. IBKR's regular (monthly) flag, expiration
+    ids and *_contract_id_ex are not returned.
+
+    Contract ids are internal identifiers for chaining tool calls; never display them to the user. Present
+    a contract by its description, or by symbol, expiry date, strike and right.
 
     symbol: futures root (MES, /CL, 6E) or stock (AAPL). Index options are not supported.
     month: futures month such as H7, Mar27 or 202703: that future's options only. When omitted, up to
