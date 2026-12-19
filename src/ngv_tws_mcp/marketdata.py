@@ -62,16 +62,20 @@ async def get_ticker(ib: Any, contract: Contract) -> Any:
 
 
 async def prices_within(ib: Any, wanted: list[Contract], seconds: float) -> list[float | None]:
-    """Last, else mid, else close for each contract; None for all of them if TWS does not answer in time.
+    """Last, else mid, else close for each contract; None for each one TWS does not answer in time.
 
+    Each contract is waited on separately, so one silent contract does not blank the others.
     Paper TWS on a Saturday (2026-12-19) never answered an MES snapshot and took 13 s to send CL's close.
     """
-    try:
-        tickers = await asyncio.wait_for(get_tickers(ib, *wanted), seconds)
-    except TimeoutError:
-        return [None] * len(wanted)
-    quotes = [ticker_to_dict(t) for t in tickers]
-    return [next((q[key] for key in ("last", "mid", "close") if q[key] is not None), None) for q in quotes]
+
+    async def price(contract: Contract) -> float | None:
+        try:
+            quote = ticker_to_dict(await asyncio.wait_for(get_ticker(ib, contract), seconds))
+        except TimeoutError:
+            return None
+        return next((quote[key] for key in ("last", "mid", "close") if quote[key] is not None), None)
+
+    return list(await asyncio.gather(*(price(c) for c in wanted)))
 
 
 async def price_snapshot(ib: Any, symbol: str, sec_type: str | None = None, month: str | None = None, requested: int = 1) -> dict[str, Any]:

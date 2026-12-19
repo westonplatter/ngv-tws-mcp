@@ -1,8 +1,12 @@
 """Month parsing, the futures table and contract resolution against the fake."""
 
+import asyncio
+from datetime import date
+
 import pytest
 
 from ngv_tws_mcp import contracts
+from tests import fake_ib
 from tests.fake_ib import FakeIB
 
 
@@ -119,7 +123,9 @@ IBKR_DATA = {"currency", "exchange", "contracts"}  # get_option_data
 IBKR_CONTRACT = {"strike", "call_contract_id_ex", "call_contract_id", "call_description", "put_contract_id_ex", "put_contract_id", "put_description"}
 # Left out on purpose; see docs/tws-findings.md. Ids: kept out of output, Weston to confirm.
 LEFT_OUT_IDS = {"id", "current_expiration", "call_contract_id_ex", "call_contract_id", "put_contract_id_ex", "put_contract_id"}
-# No TWS source (regular, the descriptions) or a different value under the same name (exchanges).
+# regular: no TWS field tells a monthly from a weekly. The descriptions: TWS has the parts in option contract
+# details, but that is one request per expiry (about 5 s each after the first) and the connector's text format
+# is unknown, so ours would be a guess under IBKR's name. exchanges: a different value under the same name.
 LEFT_OUT_NO_SOURCE = {"regular", "call_description", "put_description", "exchanges"}
 LEFT_OUT = LEFT_OUT_IDS | LEFT_OUT_NO_SOURCE
 
@@ -147,16 +153,16 @@ async def test_option_chain_walks_futures_months_nearest_first(fake: FakeIB) -> 
     assert [(r["date"], r["trading_class"], r["underlying"]) for r in rows] == [
         ("20261211", "MS2E", "MESZ6"),
         ("20261214", "MS2A", "MESZ6"),
-        ("20261218", "MES", "MESZ6"),
+        ("20261218", "MS3E", "MESH7"),
         ("20261224", "MS4E", "MESH7"),
         ("20270115", "MS3E", "MESH7"),
         ("20270122", "MS4E", "MESH7"),
     ]
     assert [r["days_to_expiry"] for r in rows] == [2, 5, 9, 15, 37, 44]
     assert {r["multiplier"] for r in rows} == {5.0}
-    assert [r["strikes_verified"] for r in rows] == [True, True, True, False, False, False]
-    assert rows[0]["underlying_price"] == 7206.25 and rows[3]["underlying_price"] is None  # the fake has no MESH7 price
-    assert rows[3]["contracts"] == [] and "no price for MESH7 within 4 seconds" in out["note"]
+    assert [r["strikes_verified"] for r in rows] == [True, True, False, False, False, False]
+    assert rows[0]["underlying_price"] == 7206.25 and rows[2]["underlying_price"] is None  # the fake has no MESH7 price
+    assert rows[2]["contracts"] == [] and "no price for MESH7 within 4 seconds" in out["note"]
     assert [con_id for *_, con_id in fake.chain_requests] == [400000002, 400000003]
 
 
@@ -169,11 +175,11 @@ async def test_option_chain_strike_window(fake: FakeIB) -> None:
     assert [r["contracts"] for r in narrow[:1]] == [[{"strike": "7200"}]]
 
 
-async def test_option_chain_expiry_cap_stops_the_walk(fake: FakeIB) -> None:
+async def test_option_chain_expiry_cap_keeps_the_nearest(fake: FakeIB) -> None:
     out = await contracts.option_chains(fake, "MES", max_expiries=2)
     assert [r["date"] for r in out["expirations"]] == ["20261211", "20261214"]
-    assert len(fake.chain_requests) == 1
-    assert "note" not in out  # every row is a single-expiry class
+    assert len(fake.chain_requests) == 2  # every month is read before the cut
+    assert "note" not in out  # every row is a single-expiry class from the priced front month
 
 
 async def test_option_chain_class_filter(fake: FakeIB) -> None:
@@ -182,7 +188,7 @@ async def test_option_chain_class_filter(fake: FakeIB) -> None:
 
 
 async def test_option_chain_unknown_class_names_the_classes(fake: FakeIB) -> None:
-    with pytest.raises(contracts.ContractError, match="MES has no option trading class XYZ on MESZ6, MESH7. Classes listed there: MES, MS2A, MS2E, MS3E, MS4E"):
+    with pytest.raises(contracts.ContractError, match="MES has no option trading class XYZ on MESZ6, MESH7. Classes listed there: MS2A, MS2E, MS3E, MS4E"):
         await contracts.option_chains(fake, "MES", trading_class="XYZ")
 
 
@@ -197,7 +203,12 @@ async def test_option_chain_no_price_lists_expirations_without_strikes(fake: Fak
 async def test_option_chain_empty_front_month_walks_on(fake: FakeIB) -> None:
     out = await contracts.option_chains(fake, "CL")
     rows = out["expirations"]
-    assert [(r["date"], r["trading_class"], r["underlying"]) for r in rows] == [("20270108", "LO2", "CLG7"), ("20270114", "LO", "CLG7")]
+    assert [(r["date"], r["trading_class"], r["underlying"]) for r in rows] == [
+        ("20270108", "LO2", "CLG7"),
+        ("20270114", "LO", "CLG7"),
+        ("20270114", "XL2", "CLH7"),
+        ("20270217", "LO", "CLH7"),
+    ]
     assert rows[0]["multiplier"] == 1000.0 and rows[0]["underlying_price"] == 57.2  # close only, as on a closed market
     assert [c["strike"] for c in (await contracts.option_chains(fake, "CL", strikes_around_atm=2))["expirations"][0]["contracts"]] == [
         "56",
@@ -228,6 +239,88 @@ async def test_option_chain_stock_uses_smart_only(fake: FakeIB) -> None:
 async def test_option_chain_returns_no_con_ids(fake: FakeIB) -> None:
     text = repr(await contracts.option_chains(fake, "MES")) + repr(await contracts.option_chains(fake, "AAPL"))
     assert not any(str(con_id) in text for con_id in (400000002, 400000003, 345678901))
+
+
+async def test_option_chain_one_silent_month_keeps_the_others_strikes(fake: FakeIB) -> None:
+    fake.silent_tickers.add("MESH7")
+    out = await contracts.option_chains(fake, "MES", price_wait=0.05)
+    rows = out["expirations"]
+    assert [len(r["contracts"]) for r in rows] == [21, 17, 0, 0, 0, 0]  # MS2A lists fewer strikes
+    assert "no price for MESH7 within 0.05 seconds" in out["note"] and "MESZ6" not in out["note"]
+
+
+async def test_option_chain_months_sharing_a_date_both_appear(fake: FakeIB) -> None:
+    rows = (await contracts.option_chains(fake, "CL", max_expiries=3))["expirations"]
+    assert [(r["date"], r["trading_class"], r["underlying"]) for r in rows] == [
+        ("20270108", "LO2", "CLG7"),
+        ("20270114", "LO", "CLG7"),
+        ("20270114", "XL2", "CLH7"),
+    ]
+
+
+async def test_option_chain_cap_keeps_a_later_months_earlier_expiry(fake: FakeIB, monkeypatch: pytest.MonkeyPatch) -> None:
+    # Not seen on paper, where months only touched: CLH7 listing a date before CLG7's last. CLG7 alone fills the cap.
+    monkeypatch.setitem(fake_ib.CHAINS, 400000011, [fake_ib._chain("NYMEX", 400000011, "XL1", "1000", ["20270111"], fake_ib._CL)])
+    rows = (await contracts.option_chains(fake, "CL", max_expiries=2))["expirations"]
+    assert [(r["date"], r["underlying"]) for r in rows] == [("20270108", "CLG7"), ("20270111", "CLH7")]
+
+
+async def test_option_chain_drops_past_dates_and_keeps_today(fake: FakeIB, monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(contracts, "today", lambda: date(2026, 12, 14))
+    rows = (await contracts.option_chains(fake, "MES", max_expiries=2))["expirations"]
+    assert [(r["date"], r["days_to_expiry"]) for r in rows] == [("20261214", 0), ("20261218", 4)]  # MS2E's Dec 11 is gone
+
+
+async def test_option_chain_class_with_only_past_dates_says_so(fake: FakeIB, monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(contracts, "today", lambda: date(2026, 12, 14))
+    with pytest.raises(contracts.ContractError, match="MES option trading class MS2E lists only past expirations on MESZ6, MESH7. Try a later month."):
+        await contracts.option_chains(fake, "MES", trading_class="MS2E")
+
+
+async def test_option_chain_reads_at_most_the_walk_cap(fake: FakeIB, monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(contracts, "MAX_FUTURES_WALKED", 1)
+    rows = (await contracts.option_chains(fake, "MES", max_expiries=50))["expirations"]
+    assert {r["underlying"] for r in rows} == {"MESZ6"} and len(rows) == 2
+    assert [con_id for *_, con_id in fake.chain_requests] == [400000002]
+
+
+async def test_option_chain_silent_month_ends_the_walk_inside_the_budget(fake: FakeIB) -> None:
+    fake.silent_chains.add(400000003)  # MESH7
+    loop = asyncio.get_running_loop()
+    start = loop.time()
+    out = await contracts.option_chains(fake, "MES", price_wait=0.1, budget=0.5)
+    assert loop.time() - start < 0.5
+    assert [r["underlying"] for r in out["expirations"]] == ["MESZ6", "MESZ6"]
+    assert "TWS did not send the option chain for MESH7 within" in out["note"] and "later expirations may be missing" in out["note"]
+
+
+async def test_option_chain_silent_month_keeps_the_class_list_error(fake: FakeIB) -> None:
+    fake.silent_chains.add(400000003)
+    with pytest.raises(contracts.ContractError, match=r"no option trading class XYZ on MESZ6\. Classes listed there: MS2A, MS2E\. TWS did not send .* MESH7"):
+        await contracts.option_chains(fake, "MES", trading_class="XYZ", budget=0.3)
+
+
+async def test_option_chain_price_wait_fits_inside_the_budget(fake: FakeIB) -> None:
+    fake.hang.add("reqTickersAsync")
+    loop = asyncio.get_running_loop()
+    start = loop.time()
+    out = await contracts.option_chains(fake, "MES", price_wait=10, budget=0.3)
+    assert loop.time() - start < 0.3
+    assert all(r["contracts"] == [] for r in out["expirations"]) and "TWS sent no price for MESZ6, MESH7" in out["note"]
+
+
+@pytest.mark.parametrize(
+    ("price", "each_side", "window"),
+    [
+        (5.0, 1, [4.0, 5.0, 6.0]),
+        (100.0, 2, [8.0, 9.0, 10.0]),  # beyond the top: the last strike and two below it
+        (-5.0, 2, [1.0, 2.0, 3.0]),  # beyond the bottom
+        (2.5, 0, [2.0]),  # exactly between two strikes: the lower one
+        (None, 3, []),
+    ],
+)
+def test_strike_window_edges(price: float | None, each_side: int, window: list[float]) -> None:
+    assert contracts.strike_window([float(k) for k in range(10, 0, -1)], price, each_side) == window
 
 
 @pytest.mark.parametrize(

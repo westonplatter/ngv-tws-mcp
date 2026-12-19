@@ -22,26 +22,30 @@ def _chain(exch: str, under: int, tc: str, mult: str, exps: list[str], strikes: 
 # Option chains keyed by the underlying's conId, in the shapes paper TWS sent on 2026-12-19:
 # one chain per trading class; a futures month's chain holds only the options that settle into
 # it, and a front month near its end can have none (CLF7 here); a class may list several
-# expirations over one shared strike list; a stock's chain repeats per exchange. Strikes are
+# expirations over one shared strike list; a stock's chain repeats per exchange. MES has no class
+# named MES: the third-Friday expiry is MS3E on the next future, as March's was MS3E on MESM7.
+# Neighbouring months can share a date (CLG7's LO and CLH7's XL2 both on Jan 14). Strikes are
 # made up; the conIds are the anonymized ones in CONTRACT_DETAILS.
 _MES = _steps(6800, 7600, 25)
 _CL = _steps(50, 65, 0.5)
 _AAPL = _steps(300, 400, 2.5)
 CHAINS: dict[int, list[OptionChain]] = {
     400000002: [  # MESZ6
-        _chain("CME", 400000002, "MES", "5", ["20261218"], _MES),
         _chain("CME", 400000002, "MS2E", "5", ["20261211"], _MES),
         _chain("CME", 400000002, "MS2A", "5", ["20261214"], _MES[8:-8]),
     ],
     400000003: [  # MESH7
         _chain("CME", 400000003, "MS4E", "5", ["20261224", "20270122"], _MES),
-        _chain("CME", 400000003, "MS3E", "5", ["20270219", "20270115"], _MES),
-        _chain("CME", 400000003, "MES", "5", ["20270319"], _MES),
+        _chain("CME", 400000003, "MS3E", "5", ["20270219", "20261218", "20270115"], _MES),
     ],
     400000006: [],  # CLF7: no options left
     400000007: [  # CLG7
         _chain("NYMEX", 400000007, "LO", "1000", ["20270114"], _CL),
         _chain("NYMEX", 400000007, "LO2", "1000", ["20270108"], _CL),
+    ],
+    400000011: [  # CLH7
+        _chain("NYMEX", 400000011, "LO", "1000", ["20270217"], _CL),
+        _chain("NYMEX", 400000011, "XL2", "1000", ["20270114"], _CL),
     ],
     345678901: [  # AAPL: the same chain on every exchange
         _chain(exch, 345678901, "AAPL", "100", ["20261211", "20261218", "20261224", "20270115"], _AAPL) for exch in ("CBOE", "SMART", "ISE")
@@ -73,6 +77,7 @@ CONTRACT_DETAILS: dict[tuple[str, str, str], list[ContractDetails]] = {
         _fut("ES", "CME", "ESZ6", "202612", "20261218", "50", 400000004),
     ],
     ("FUT", "CL", "NYMEX"): [
+        _fut("CL", "NYMEX", "CLH7", "202703", "20270222", "1000", 400000011),
         _fut("CL", "NYMEX", "CLG7", "202702", "20270120", "1000", 400000007),
         _fut("CL", "NYMEX", "CLF7", "202701", "20261221", "1000", 400000006),
     ],
@@ -121,6 +126,8 @@ class FakeIB:
         self.chain_requests: list[tuple[str, str, str, int]] = []  # every reqSecDefOptParams, in order
         self.accounts: list[str] = [ACCOUNT]
         self.hang: set[str] = set()  # method names that never answer, like TWS with no error code
+        self.silent_tickers: set[str] = set()  # local symbols whose snapshot never answers
+        self.silent_chains: set[int] = set()  # underlying conIds whose chain request never answers
         self.updates_for: list[str] = []  # every account-updates request, in order
         self.streaming: str | None = None  # the one account TWS streams updates for
         self.in_flight: str | None = None  # the account whose download has not ended yet
@@ -179,6 +186,8 @@ class FakeIB:
 
     async def reqTickersAsync(self, *wanted: Contract) -> list[Ticker]:
         await self._maybe_hang("reqTickersAsync")
+        if any((c.localSymbol or c.symbol) in self.silent_tickers for c in wanted):
+            await asyncio.Event().wait()
         return [TICKERS.get(c.localSymbol or c.symbol, Ticker(contract=c)) for c in wanted]
 
     async def reqContractDetailsAsync(self, contract: Contract) -> list[ContractDetails]:
@@ -189,6 +198,8 @@ class FakeIB:
     async def reqSecDefOptParamsAsync(self, symbol: str, exchange: str, sec_type: str, con_id: int) -> list[OptionChain]:
         await self._maybe_hang("reqSecDefOptParamsAsync")
         self.chain_requests.append((symbol, exchange, sec_type, con_id))
+        if con_id in self.silent_chains:
+            await asyncio.Event().wait()
         return list(CHAINS.get(con_id, []))
 
     # Order methods, present so make_read_only has something to replace.

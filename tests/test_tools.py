@@ -117,13 +117,20 @@ async def test_get_option_chain_defaults(wired: FakeIB) -> None:
 
 async def test_get_option_chain_unknown_class_is_readable(wired: FakeIB) -> None:
     is_error, text = await call("get_option_chain", {"symbol": "CL", "trading_class": "ZZ"})
-    assert is_error and "CL has no option trading class ZZ on CLF7, CLG7. Classes listed there: LO, LO2" in text
+    assert is_error and "CL has no option trading class ZZ on CLF7, CLG7, CLH7. Classes listed there: LO, LO2, XL2" in text
 
 
-async def test_get_option_chain_times_out_readably(wired: FakeIB) -> None:
+async def test_get_option_chain_silent_chain_is_readable(wired: FakeIB) -> None:
     wired.hang.add("reqSecDefOptParamsAsync")
     is_error, text = await call("get_option_chain", {"symbol": "AAPL"})
-    assert is_error and "did not answer the option chain request" in text
+    assert is_error and "TWS did not send the option chain for AAPL within" in text and "Try again" in text
+
+
+async def test_get_option_chain_price_wait_fits_the_request_timeout(wired: FakeIB) -> None:
+    # The snapshot wait (4 s) is longer than the request timeout (0.05 s here): rows and a note, not a timeout.
+    wired.hang.add("reqTickersAsync")
+    is_error, out = await call("get_option_chain", {"symbol": "MES"})
+    assert not is_error and len(out["expirations"]) == 6 and "TWS sent no price" in out["note"]
 
 
 async def test_get_option_chain_is_registered_read_only() -> None:

@@ -112,17 +112,19 @@ async def get_option_chain(
     underlying_price (last, else mid, else close) and strikes_verified. A class's strike list is shared
     across its expirations, so strikes_verified is false when the class lists several expirations: some of
     those strikes may have no contract on that date. With no underlying price (market closed), expirations
-    come back with no strikes and a note. Contract ids and IBKR's regular (monthly) flag are not returned.
+    come back with no strikes and a note. If TWS is slow to send a later month's chain, the walk stops
+    there and the note says so. Contract ids and IBKR's regular (monthly) flag are not returned.
 
     symbol: futures root (MES, /CL, 6E) or stock (AAPL). Index options are not supported.
-    month: futures month such as H7, Mar27 or 202703: that future's options only. When omitted, the front
-        future first, then later months until max_expiries is filled.
+    month: futures month such as H7, Mar27 or 202703: that future's options only. When omitted, up to
+        twelve futures months from the front, keeping the nearest max_expiries expirations across them.
     trading_class: one option class, such as LO, MS3E or E4B; every class when omitted.
     max_expiries: how many expirations to return, 1 to 50; 6 when omitted.
     strikes_around_atm: strikes on each side of the one nearest the underlying price, 0 to 100; 10 when omitted.
     """
     ib = await conn.get()
-    work = contracts.option_chains(ib, symbol, month, trading_class, max_expiries, strikes_around_atm, conn.settings.snapshot_timeout)
+    s = conn.settings
+    work = contracts.option_chains(ib, symbol, month, trading_class, max_expiries, strikes_around_atm, s.snapshot_timeout, s.request_timeout)
     return await answer(work, "option chain")
 
 
