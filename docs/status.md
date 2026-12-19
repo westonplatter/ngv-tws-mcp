@@ -13,6 +13,9 @@ Each tool goes through the same five steps, one tool per pass. Pull requests
 are squash-merged, so this file references the pull request, never a branch
 commit. A pass starts with `uv run python scripts/probe.py preflight`.
 
+Before the probe, study IBKR's own tool as [parity-loop.md](parity-loop.md)
+describes: ours matches its fields first, then adds on top.
+
 | Step    | Meaning                                                            |
 | ------- | ------------------------------------------------------------------ |
 | Probed  | The TWS calls were tried on paper (port 7497) and the result noted |
