@@ -1,5 +1,8 @@
 """Account summary and balances against the fake."""
 
+import asyncio
+from typing import Any
+
 import pytest
 from ib_async import AccountValue
 
@@ -119,3 +122,68 @@ async def test_balances_several_accounts_flags_the_single_stream(fake: FakeIB) -
     fake.accounts = [ACCOUNT, OTHER]
     out = await account.account_balances(fake, ACCOUNT)
     assert "one account at a time" in out["note"]
+
+
+def _rows_for(account_id: str, cash: str = "979000.00") -> list[AccountValue]:
+    """ACCOUNT_UPDATES relabelled for another account, with the USD cash balance set to cash."""
+    rows = []
+    for row in ACCOUNT_UPDATES:
+        value = cash if (row.tag, row.currency) == ("$LEDGER-CashBalance", "USD") else row.value
+        rows.append(AccountValue(account=account_id, tag=row.tag, value=value, currency=row.currency, modelCode=""))
+    return rows
+
+
+def _usd_cash(out: dict[str, Any]) -> float:
+    return next(row["cash_balance"] for row in out["balances"] if row["currency"] == "USD")
+
+
+async def test_balances_switching_back_asks_again_instead_of_serving_old_figures(fake: FakeIB) -> None:
+    fake.accounts = [ACCOUNT, OTHER]
+    fake.updates = {ACCOUNT: _rows_for(ACCOUNT, "100.00"), OTHER: _rows_for(OTHER, "200.00")}
+    assert _usd_cash(await account.account_balances(fake, ACCOUNT)) == 100.0
+    assert _usd_cash(await account.account_balances(fake, OTHER)) == 200.0
+    fake.updates[ACCOUNT] = _rows_for(ACCOUNT, "300.00")  # TWS sends the change only to the account it streams
+    assert _usd_cash(await account.account_balances(fake, ACCOUNT)) == 300.0
+    assert fake.updates_for == [ACCOUNT, OTHER, ACCOUNT]
+
+
+async def test_balances_concurrent_calls_wait_for_the_whole_download(fake: FakeIB) -> None:
+    first, second = await asyncio.gather(account.account_balances(fake), account.account_balances(fake))
+    assert first == second
+    assert [row["currency"] for row in second["balances"]] == ["BASE", "EUR", "USD"]
+    assert fake.updates_for == [ACCOUNT]
+
+
+async def test_balances_concurrent_calls_for_two_accounts_both_answer(fake: FakeIB) -> None:
+    fake.accounts = [ACCOUNT, OTHER]
+    fake.updates = {ACCOUNT: _rows_for(ACCOUNT, "100.00"), OTHER: _rows_for(OTHER, "200.00")}
+    mine, other = await asyncio.gather(account.account_balances(fake, ACCOUNT), account.account_balances(fake, OTHER))
+    assert (mine["account"], _usd_cash(mine)) == (ACCOUNT, 100.0)
+    assert (other["account"], _usd_cash(other)) == (OTHER, 200.0)
+
+
+async def test_balances_retry_after_a_timeout_waits_for_the_same_download(fake: FakeIB) -> None:
+    fake.download_gate = asyncio.Event()
+    with pytest.raises(TimeoutError):
+        await asyncio.wait_for(account.account_balances(fake), 0.01)
+    assert fake.accountValues(ACCOUNT)  # part of the download is in, and must not be served
+    retry = asyncio.ensure_future(account.account_balances(fake))
+    await asyncio.sleep(0.01)
+    assert not retry.done()
+    fake.download_gate.set()
+    out = await retry
+    assert [row["currency"] for row in out["balances"]] == ["BASE", "EUR", "USD"]
+    assert fake.updates_for == [ACCOUNT]
+
+
+async def test_balances_another_account_during_an_unfinished_download_is_an_error(fake: FakeIB) -> None:
+    fake.accounts = [ACCOUNT, OTHER]
+    fake.updates = {ACCOUNT: _rows_for(ACCOUNT), OTHER: _rows_for(OTHER)}
+    fake.download_gate = asyncio.Event()
+    with pytest.raises(TimeoutError):
+        await asyncio.wait_for(account.account_balances(fake, ACCOUNT), 0.01)
+    with pytest.raises(account.AccountError, match=f"still sending balances for account {ACCOUNT}"):
+        await account.account_balances(fake, OTHER)
+    fake.download_gate.set()
+    await asyncio.sleep(0.01)
+    assert (await account.account_balances(fake, OTHER))["account"] == OTHER

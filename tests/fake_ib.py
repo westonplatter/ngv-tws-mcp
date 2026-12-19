@@ -1,6 +1,7 @@
 """Fake TWS: records how it is called and returns canned, anonymized data."""
 
 import asyncio
+from collections.abc import Awaitable
 from datetime import UTC, datetime
 from typing import Any
 
@@ -80,7 +81,12 @@ class FakeIB:
         self.requests: list[Contract] = []
         self.accounts: list[str] = [ACCOUNT]
         self.hang: set[str] = set()  # method names that never answer, like TWS with no error code
-        self.updates_for: list[str] = []  # accounts with an account-updates subscription
+        self.updates_for: list[str] = []  # every account-updates request, in order
+        self.streaming: str | None = None  # the one account TWS streams updates for
+        self.in_flight: str | None = None  # the account whose download has not ended yet
+        self.download_gate: asyncio.Event | None = None  # when set, a download pauses after its first row until the event fires
+        self.updates: dict[str, list[AccountValue]] = {}  # rows per account; ACCOUNT falls back to ACCOUNT_UPDATES
+        self._values: dict[tuple[str, str, str], AccountValue] = {}  # like ib_async's wrapper: rows stay after a switch
 
     async def connectAsync(self, host: str, port: int, **kwargs: Any) -> "FakeIB":
         self.connect_args = {"host": host, "port": port, **kwargs}
@@ -104,14 +110,28 @@ class FakeIB:
         # Like ib_async: an account argument keeps only that account's rows, dropping the "All" ledger rows.
         return [row for row in ACCOUNT_SUMMARY if not account or row.account == account]
 
-    async def reqAccountUpdatesAsync(self, account: str) -> None:
-        await self._maybe_hang("reqAccountUpdatesAsync")
-        if account in self.updates_for:
-            await asyncio.Event().wait()  # paper TWS 2026-12-19: a repeat request for the same account never answers
+    def reqAccountUpdatesAsync(self, account: str) -> Awaitable[None]:
+        # Like ib_async: one account-updates request in flight at a time, refused synchronously.
+        if self.in_flight is not None and self.in_flight != account:
+            raise ValueError(f"SingletonKey('accountValues') is in flight with ({self.in_flight!r},); one with ({account!r},) must wait for its answer")
         self.updates_for.append(account)
+        return self._download(account)
+
+    async def _download(self, account: str) -> None:
+        await self._maybe_hang("reqAccountUpdatesAsync")
+        if account == self.streaming:
+            await asyncio.Event().wait()  # paper TWS 2026-12-19: a repeat request for the streamed account never answers
+        # One stream at a time, as IBKR documents; that a request for another account switches it is not verified.
+        self.streaming, self.in_flight = account, account
+        for i, row in enumerate(self.updates.get(account, ACCOUNT_UPDATES if account == ACCOUNT else [])):
+            self._values[(row.account, row.tag, row.currency)] = row
+            if i == 0 and self.download_gate is not None:
+                await self.download_gate.wait()
+            await asyncio.sleep(0)  # rows land one by one, so a partial download is visible
+        self.in_flight = None
 
     def accountValues(self, account: str = "") -> list[AccountValue]:
-        return [row for row in ACCOUNT_UPDATES if row.account in self.updates_for and (not account or row.account == account)]
+        return [row for row in self._values.values() if not account or row.account == account]
 
     async def _maybe_hang(self, name: str) -> None:
         if name in self.hang:

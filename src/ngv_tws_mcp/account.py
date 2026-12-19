@@ -1,5 +1,8 @@
 """Account summary and cash balances from TWS account values."""
 
+import asyncio
+import weakref
+from dataclasses import dataclass, field
 from typing import Any
 
 # Summary tag -> output key. These rows carry the account id and its base currency.
@@ -52,6 +55,45 @@ BALANCE_KEYS = (
 
 class AccountError(ValueError):
     """A problem choosing an account or reading its values, worded for Claude to relay."""
+
+
+@dataclass
+class _UpdatesStream:
+    """The one account-updates subscription TWS keeps per session: which account, and its download.
+
+    TWS streams account updates for one account at a time. A repeat request for the account
+    already streamed got no reply on paper TWS (2026-12-19), so each account is asked for once
+    per switch, and its rows count as current only after TWS ends the download.
+    """
+
+    lock: asyncio.Lock = field(default_factory=asyncio.Lock)
+    account: str | None = None
+    download: asyncio.Future[None] | None = None
+
+
+# Keyed by the IB object: Connection.get builds a new one on reconnect, which starts afresh.
+_streams: weakref.WeakKeyDictionary[Any, _UpdatesStream] = weakref.WeakKeyDictionary()
+
+
+def _failed(download: asyncio.Future[None]) -> bool:
+    return download.done() and (download.cancelled() or download.exception() is not None)
+
+
+async def _stream_account(ib: Any, chosen: str) -> None:
+    """Return once TWS has sent a complete download for chosen and is streaming it, asking only when needed."""
+    stream = _streams.setdefault(ib, _UpdatesStream())
+    async with stream.lock:
+        download = stream.download
+        if download is None or stream.account != chosen or _failed(download):
+            if download is not None and not download.done():
+                # A timed-out call left the download running. A request for another account now
+                # would be refused by ib_async, and TWS's end-of-download message does not name
+                # the account, so the two could be confused.
+                raise AccountError(f"TWS is still sending balances for account {stream.account}. Ask for {chosen} again in a few seconds.")
+            download = asyncio.ensure_future(ib.reqAccountUpdatesAsync(chosen))
+            stream.account, stream.download = chosen, download
+        # Shielded: if the caller times out, the download keeps going and the next call waits for it.
+        await asyncio.shield(download)
 
 
 def _number(value: str) -> float | None:
@@ -111,10 +153,7 @@ async def account_summary(ib: Any, account: str | None = None, default: str = ""
 async def account_balances(ib: Any, account: str | None = None, default: str = "") -> dict[str, Any]:
     """Cash, settled cash, accrued interest and market values for one account: a BASE row, then one row per currency."""
     chosen = pick_account(ib, account, default)
-    # Ask once per session, then read what TWS keeps pushing. A repeat request for an
-    # account already subscribed got no reply on paper TWS (2026-12-19).
-    if not ib.accountValues(chosen):
-        await ib.reqAccountUpdatesAsync(chosen)
+    await _stream_account(ib, chosen)
     base_currency: str | None = None
     by_currency: dict[str, dict[str, Any]] = {}
     for row in ib.accountValues(chosen):
@@ -134,7 +173,7 @@ async def account_balances(ib: Any, account: str | None = None, default: str = "
     order = sorted(by_currency, key=lambda currency: (currency != LEDGER_BASE, currency))
     notes = ["TWS pushes balance changes when a position changes, and otherwise every three minutes at most."]
     if len(ib.managedAccounts()) > 1:
-        notes.append("TWS streams balances for one account at a time, so an account asked for earlier may show old figures.")
+        notes.append("TWS streams balances for one account at a time, so asking for a different account than last time starts a new download.")
     return {
         "account": chosen,
         "base_currency": base_currency,
