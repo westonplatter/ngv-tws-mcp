@@ -7,7 +7,7 @@ from TWS (contract details or option chains), never from this module.
 import asyncio
 import re
 from dataclasses import dataclass
-from datetime import date, datetime
+from datetime import date, datetime, timedelta
 from typing import Any
 
 from ib_async import Contract, ContractDetails, Future, Index, Stock
@@ -295,6 +295,59 @@ def option_description(d: ContractDetails) -> str | None:
     return None
 
 
+def is_regular(sec_type: str, trading_class: str, expiry: str, listed: list[str]) -> bool:
+    """IBKR's `regular` (standard monthly) flag, derived: no TWS field carries it.
+
+    The rule, from the class and the date only, matched the hosted IBKR connector on every row compared
+    (see docs/tws-findings.md): a class whose name holds a digit is a weekly or a daily, never regular. Any
+    other futures option class is regular. A stock option is regular on the month's third Friday (day 15 to
+    21), or on the Thursday before it (day 14 to 20) when that Friday is not in listed, the class's dates
+    (an exchange holiday moves the expiry a day earlier).
+    """
+    if any(ch.isdigit() for ch in trading_class):
+        return False
+    if sec_type == "FOP":
+        return True
+    day = datetime.strptime(expiry[:8], "%Y%m%d").date()
+    if day.weekday() == 4:  # Friday
+        return 15 <= day.day <= 21
+    if day.weekday() == 3 and 14 <= day.day <= 20:  # Thursday
+        return (day + timedelta(days=1)).strftime("%Y%m%d") not in listed
+    return False
+
+
+def _sec_type(x: _Listing) -> str:
+    return "FOP" if x.underlying.secType == "FUT" else "OPT"
+
+
+def _regular(x: _Listing) -> bool:
+    return is_regular(_sec_type(x), x.chain.tradingClass, x.expiry, list(x.chain.expirations))
+
+
+def expiration_id(x: _Listing) -> str:
+    """IBKR's expiration id: underlying conId@exchange/sec type/option exchange/date/class/regular (1 or 0).
+
+    Composed as the hosted connector writes it; the underlying is the future, or stock, whose chain lists the
+    date. Like the contract ids, it is for chaining tool calls, never for display, and never goes in a note.
+    """
+    return f"{x.underlying.conId}@{x.chain.exchange}/{_sec_type(x)}/{x.chain.exchange}/{x.expiry[:8]}/{x.chain.tradingClass}/{int(_regular(x))}"
+
+
+def _current_expiration(every: list[_Listing], nearest_read: bool, all_read: bool) -> str | None:
+    """The connector's current_expiration: the first regular expiration's id, else (none regular) the first one's.
+
+    The connector picks it from every class and every futures month, whatever the filters, so every holds all
+    the listings read, of any class. The first regular one needs the nearest months read without a gap
+    (nearest_read): a later month's options expire later on every root compared. With none regular, the
+    first expiration counts only when every month was read (all_read). Otherwise None.
+    """
+    if not nearest_read or not every:
+        return None
+    ordered = sorted(every, key=lambda x: (x.expiry, x.walk, x.chain.tradingClass))
+    first = next((x for x in ordered if _regular(x)), ordered[0] if all_read else None)
+    return expiration_id(first) if first else None
+
+
 def strike_window(strikes: list[float], price: float | None, each_side: int) -> list[float]:
     """The listed strike nearest price and each_side strikes on either side; none without a price."""
     if price is None or not strikes:
@@ -316,17 +369,20 @@ async def _option_chains_on(ib: Any, under: Contract) -> list[OptionChain]:
     return chains if under.secType == "FUT" else [c for c in chains if c.exchange == "SMART"]
 
 
-async def _underlyings(ib: Any, sym: str, month: str | None) -> list[Contract]:
-    """The stock, the chosen futures month, or (month omitted) the futures months to walk, nearest first."""
+async def _underlyings(ib: Any, sym: str, month: str | None) -> tuple[list[Contract], bool]:
+    """The stock, the chosen futures month, or (month omitted) the futures months to walk, nearest first.
+
+    The flag says whether these are every underlying the root's options can settle into.
+    """
     if detect_sec_type(sym) != "FUT":
         details = await resolve_underlying(ib, sym)
-        return [details.contract] if details.contract else []
+        return ([details.contract] if details.contract else []), True
     months = await futures_details(ib, sym)
     if month:
         chosen = pick_month(months, sym, month).contract
-        return [chosen] if chosen else []
+        return ([chosen] if chosen else []), False
     pool = [d for d in months if d.contract and d.contract.tradingClass == sym] or months
-    return [d.contract for d in pool[:MAX_FUTURES_WALKED] if d.contract]
+    return [d.contract for d in pool[:MAX_FUTURES_WALKED] if d.contract], len(pool) <= MAX_FUTURES_WALKED
 
 
 def _name(contract: Contract) -> str:
@@ -358,13 +414,15 @@ def _listings(  # noqa: PLR0913 - the walk's inputs and what TWS answered
     wanted: str | None,
     max_expiries: int,
     chain_wait: float | None,
-) -> tuple[list[_Listing], list[Contract], str | None]:
+) -> tuple[list[_Listing], list[Contract], str | None, list[_Listing]]:
     """The nearest max_expiries unexpired listings across every month TWS answered for, up to the first silent one.
 
     Every month is read before the cut, so a later month's expiry on or before the cut date is never missed.
+    Also returns every unexpired listing read, of any class, for current_expiration.
     """
     cutoff = today().strftime("%Y%m%d")
     listings: list[_Listing] = []
+    every: list[_Listing] = []
     seen: set[str] = set()
     walked: list[Contract] = []
     stopped: str | None = None
@@ -375,11 +433,13 @@ def _listings(  # noqa: PLR0913 - the walk's inputs and what TWS answered
         walked.append(under)
         for chain in chains:
             seen.add(chain.tradingClass)
+            mine = [_Listing(e, walk, chain, under) for e in chain.expirations if e >= cutoff]
+            every += mine
             if wanted is None or chain.tradingClass == wanted:
-                listings += [_Listing(e, walk, chain, under) for e in chain.expirations if e >= cutoff]
+                listings += mine
     if not listings:
         raise ContractError(_no_listings(sym, walked, wanted, seen, stopped))
-    return sorted(listings, key=lambda x: (x.expiry, x.walk, x.chain.tradingClass))[:max_expiries], walked, stopped
+    return sorted(listings, key=lambda x: (x.expiry, x.walk, x.chain.tradingClass))[:max_expiries], walked, stopped, every
 
 
 def _no_listings(sym: str, walked: list[Contract], wanted: str | None, seen: set[str], stopped: str | None) -> str:
@@ -465,6 +525,11 @@ def _chain_note(  # noqa: PLR0913 - one sentence per thing the caller should kno
     return " ".join(notes) or None
 
 
+def _current_note(month: str | None) -> str:
+    read = "only the chosen month was read" if month else "the months read hold no regular expiration, or the walk stopped"
+    return f"current_expiration is null: IBKR picks it across every futures month, and {read}."
+
+
 async def option_chains(  # noqa: PLR0913 - the session, the tool's five inputs, the price wait and the time budget
     ib: Any,
     symbol: str,
@@ -490,6 +555,9 @@ async def option_chains(  # noqa: PLR0913 - the session, the tool's five inputs,
     price wait and the contract requests, and neither runs past the budget: a slow TWS gives fewer rows,
     no strikes or null ids, with a note, rather than a timeout. With no budget nothing is cut short.
 
+    Each row carries IBKR's expiration id and regular flag (derived by is_regular), and current_expiration
+    is picked as IBKR does, across every class read and past the max_expiries cut.
+
     A row stays listed through its expiry date, with days_to_expiry 0, even after that day's last trade
     time: the chain carries no time of day, and reading it would take a contract-details request per expiry.
     """
@@ -503,10 +571,10 @@ async def option_chains(  # noqa: PLR0913 - the session, the tool's five inputs,
 
     sym = normalize_symbol(symbol)
     wanted = trading_class.strip().upper() if trading_class else None
-    unders = await _underlyings(ib, sym, month)
+    unders, all_months = await _underlyings(ib, sym, month)
     chain_wait = None if deadline is None else left() - min(price_wait + ID_WAIT, left() / 2)
     answered = await _chains_in_time(ib, unders, chain_wait)
-    listings, walked, stopped = _listings(sym, unders, answered, wanted, max_expiries, chain_wait)
+    listings, walked, stopped, every = _listings(sym, unders, answered, wanted, max_expiries, chain_wait)
 
     price_wait = min(price_wait, left())
     priced = sorted({x.walk for x in listings})
@@ -525,8 +593,10 @@ async def option_chains(  # noqa: PLR0913 - the session, the tool's five inputs,
             unanswered.append(f"{x.chain.tradingClass} {x.expiry}")
         rows.append(
             {
+                "id": expiration_id(x),
                 "date": x.expiry,
                 "trading_class": x.chain.tradingClass,
+                "regular": _regular(x),
                 "days_to_expiry": (datetime.strptime(x.expiry[:8], "%Y%m%d").date() - today()).days,
                 "multiplier": _as_float(x.chain.multiplier),
                 "underlying": _name(x.underlying),
@@ -543,8 +613,12 @@ async def option_chains(  # noqa: PLR0913 - the session, the tool's five inputs,
         "current_exchange": first.chain.exchange,
         "currency": first.underlying.currency,
         "expirations": rows,
+        "current_expiration": _current_expiration(every, month is None and stopped is None, all_months and stopped is None),
     }
-    note = _chain_note([_name(walked[w]) for w in priced if prices[w] is None], price_wait, rows, stopped, unanswered, id_wait)
+    current_note = None if result["current_expiration"] else _current_note(month)
+    note = " ".join(
+        n for n in (_chain_note([_name(walked[w]) for w in priced if prices[w] is None], price_wait, rows, stopped, unanswered, id_wait), current_note) if n
+    )
     if note:
         result["note"] = note
     return result
