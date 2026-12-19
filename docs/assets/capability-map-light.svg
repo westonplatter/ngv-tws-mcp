@@ -1,6 +1,6 @@
 <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1180 4116" width="1180" height="4116" role="img" aria-label="ngv-tws-mcp capability map">
 <rect width="1180" height="4116" fill="#f5f6f8"/>
-<text x="50.0" y="48.0" font-family="ui-monospace,SFMono-Regular,Menlo,Consolas,'Liberation Mono',monospace" font-size="12" font-weight="400" fill="#5b6573" letter-spacing="1">SPEC V1 · READ-ONLY · LOCAL TO YOUR MAC · 5 OF 10 TOOLS BUILT</text>
+<text x="50.0" y="48.0" font-family="ui-monospace,SFMono-Regular,Menlo,Consolas,'Liberation Mono',monospace" font-size="12" font-weight="400" fill="#5b6573" letter-spacing="1">SPEC V1 · READ-ONLY · LOCAL TO YOUR MAC · 6 OF 10 TOOLS BUILT</text>
 <text x="50.0" y="86.0" font-family="-apple-system,BlinkMacSystemFont,'Segoe UI',Helvetica,Arial,sans-serif" font-size="28" font-weight="700" fill="#151a22">What Claude can see through TWS</text>
 <text x="50.0" y="118.4" font-family="-apple-system,BlinkMacSystemFont,'Segoe UI',Helvetica,Arial,sans-serif" font-size="15" font-weight="400" fill="#5b6573">A small server on your Mac connects Claude to the TWS desktop app. It reads quotes,</text>
 <text x="50.0" y="140.4" font-family="-apple-system,BlinkMacSystemFont,'Segoe UI',Helvetica,Arial,sans-serif" font-size="15" font-weight="400" fill="#5b6573">option chains, Greeks, positions and account risk for any future, futures option, stock or</text>
@@ -332,8 +332,8 @@
 <text x="62.0" y="2320.0" font-family="ui-monospace,SFMono-Regular,Menlo,Consolas,'Liberation Mono',monospace" font-size="13.5" font-weight="600" fill="#151a22">get_option_chain</text>
 <circle cx="370.0" cy="2315.5" r="4" fill="#0f8a6a" stroke="none" stroke-width="1.5"/>
 <circle cx="359.0" cy="2315.5" r="4" fill="#7a3fc4" stroke="none" stroke-width="1.5"/>
-<rect x="293.2" y="2307.5" width="54.8" height="16.0" rx="4" fill="none" stroke="#dde1e7" stroke-width="1"/>
-<text x="320.6" y="2319.0" font-family="ui-monospace,SFMono-Regular,Menlo,Consolas,'Liberation Mono',monospace" font-size="10.5" font-weight="600" fill="#5b6573" text-anchor="middle">planned</text>
+<rect x="306.0" y="2307.5" width="42.0" height="16.0" rx="4" fill="none" stroke="#1a8a4a" stroke-width="1"/>
+<text x="327.0" y="2319.0" font-family="ui-monospace,SFMono-Regular,Menlo,Consolas,'Liberation Mono',monospace" font-size="10.5" font-weight="600" fill="#1a8a4a" text-anchor="middle">built</text>
 <text x="62.0" y="2340.0" font-family="-apple-system,BlinkMacSystemFont,'Segoe UI',Helvetica,Arial,sans-serif" font-size="12.5" font-weight="400" fill="#5b6573">Expirations by series, strikes around the money</text>
 <text x="62.0" y="2384.0" font-family="ui-monospace,SFMono-Regular,Menlo,Consolas,'Liberation Mono',monospace" font-size="13.5" font-weight="600" fill="#151a22">get_option_quotes</text>
 <circle cx="370.0" cy="2379.5" r="4" fill="#0f8a6a" stroke="none" stroke-width="1.5"/>

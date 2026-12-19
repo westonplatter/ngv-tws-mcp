@@ -53,7 +53,7 @@ as yours. Read the description and every input.
   [status.md](status.md) so the comparison is not forgotten.
 
 Likely counterparts, from the connector's tool list on 2026-12-19. Only the
-first row has been read and compared; treat the rest as leads.
+rows marked Compared have been read and compared; treat the rest as leads.
 
 | Ours                    | IBKR's, by name                                    | State                 |
 | ----------------------- | -------------------------------------------------- | --------------------- |
@@ -63,10 +63,14 @@ first row has been read and compared; treat the rest as leads.
 | `get_price_snapshot`    | `get_price_snapshot`                               | Built, not compared   |
 | `get_connection_status` | None seen                                          | Ours alone            |
 | `get_price_history`     | `get_price_history`                                | Not built             |
-| `get_option_chain`      | Perhaps `get_option_parameters`: a different name  | Not built; ask Weston |
-| `get_option_quotes`     | Perhaps `get_option_data`: a different name        | Not built; ask Weston |
+| `get_option_chain`      | `get_option_parameters` plus `get_option_data`     | Compared              |
+| `get_option_quotes`     | `get_price_snapshot` on option contracts           | Not built; ask Weston |
 | `get_account_positions` | `get_account_positions`                            | Not built             |
 | `get_portfolio_risk`    | None seen; `get_pa_allocation` is about allocation | Probably ours alone   |
+
+IBKR's `get_option_data` returns contract structure only, with no prices or
+Greeks. Option prices come from its `get_price_snapshot`, given the option
+contracts `get_option_data` lists.
 
 ## 2. Call IBKR's tool
 
