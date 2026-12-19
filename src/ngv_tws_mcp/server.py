@@ -32,7 +32,7 @@ async def answer(work: Awaitable[T], what: str) -> T:
         return await asyncio.wait_for(work, seconds)
     except TimeoutError as exc:
         raise ToolError(f"TWS did not answer the {what} request within {seconds:g} seconds. Check that TWS is logged in and has no open dialog.") from exc
-    except (contracts.ContractError, accounts.AccountError) as exc:
+    except (contracts.ContractError, accounts.AccountError, marketdata.HistoryError) as exc:
         raise ToolError(str(exc)) from exc
 
 
@@ -95,6 +95,43 @@ async def get_price_snapshot(symbol: str, sec_type: str | None = None, month: st
     """
     ib = await conn.get()
     return await answer(marketdata.price_snapshot(ib, symbol, sec_type, month, conn.settings.market_data_type), "price snapshot")
+
+
+@mcp.tool(annotations=READ_ONLY)
+async def get_price_history(  # noqa: PLR0913 - IBKR's inputs plus ours
+    symbol: str,
+    step: marketdata.Step = "ONE_DAY",
+    period: marketdata.Period | None = None,
+    step_count: int | None = None,
+    outside_rth: bool = False,
+    security_type: marketdata.SecurityType | None = None,
+    month: str | None = None,
+    exchange: str | None = None,
+    what: marketdata.What = "TRADES",
+) -> dict[str, Any]:
+    """Historical OHLCV bars for one future, stock, ETF or index, oldest first, or implied-volatility bars.
+
+    step, period, step_count and outside_rth have the hosted IBKR connector's names and values.
+    Give period or step_count, not both; with neither, period is ONE_MONTH. At most 1,000 bars.
+    Bar time is an ISO date for daily bars and longer (a weekly or monthly bar carries its last
+    trading day), and the bar's start as an ISO date-time in UTC for shorter bars.
+    Volume is in shares for a stock and contracts for a future; an index has volume 0, and a
+    MIDPOINT bar has none. With what OPTION_IMPLIED_VOLATILITY, open, high, low and close are
+    implied volatility as a decimal and there is no volume.
+
+    symbol: futures root (MES, /CL, 6E), stock or ETF (AAPL, SPY) or index (SPX, with security_type IND).
+    step: bar size, THIRTY_SECS to ONE_MONTH; ONE_DAY when omitted.
+    period: how far back, ONE_DAY to FIVE_YEARS.
+    step_count: how many bars, ending at the latest; 1 to 1000.
+    outside_rth: include bars outside regular trading hours; false (regular hours) when omitted.
+    security_type: FUT, STK or IND; auto-detected from the futures table when omitted.
+    month: futures month such as H7, Mar27, 202703 or front; front when omitted.
+    exchange: override the exchange, required for a futures root not in the table.
+    what: TRADES (default), MIDPOINT or OPTION_IMPLIED_VOLATILITY.
+    """
+    ib = await conn.get()
+    work = marketdata.price_history(ib, symbol, step, period, step_count, outside_rth, security_type, month, exchange, what)
+    return await answer(work, "price history")
 
 
 def main() -> None:

@@ -1,11 +1,11 @@
 """Fake TWS: records how it is called and returns canned, anonymized data."""
 
 import asyncio
-from collections.abc import Awaitable
-from datetime import UTC, datetime
+from collections.abc import Awaitable, Callable
+from datetime import UTC, date, datetime, timedelta
 from typing import Any
 
-from ib_async import AccountValue, Contract, ContractDetails, Ticker
+from ib_async import AccountValue, BarData, Contract, ContractDetails, Ticker
 
 ACCOUNT = "U1234567"
 
@@ -69,6 +69,25 @@ class FakeClient:
         self.calls.append("exerciseOptions")
 
 
+class FakeEvent:
+    """Just enough of an ib_async event: += and -= a handler, and emit."""
+
+    def __init__(self) -> None:
+        self.handlers: list[Callable[..., None]] = []
+
+    def __iadd__(self, handler: Callable[..., None]) -> "FakeEvent":
+        self.handlers.append(handler)
+        return self
+
+    def __isub__(self, handler: Callable[..., None]) -> "FakeEvent":
+        self.handlers.remove(handler)
+        return self
+
+    def emit(self, *args: Any) -> None:
+        for handler in list(self.handlers):
+            handler(*args)
+
+
 class FakeIB:
     """Minimal IB double. Extend with canned data as tools land."""
 
@@ -87,6 +106,9 @@ class FakeIB:
         self.download_gate: asyncio.Event | None = None  # when set, a download pauses after its first row until the event fires
         self.updates: dict[str, list[AccountValue]] = {}  # rows per account; ACCOUNT falls back to ACCOUNT_UPDATES
         self._values: dict[tuple[str, str, str], AccountValue] = {}  # like ib_async's wrapper: rows stay after a switch
+        self.errorEvent = FakeEvent()
+        self.history_asks: list[tuple[str, str, str, str, bool, bool]] = []  # (symbol, duration, bar size, what, useRTH, keepUpToDate)
+        self.history: dict[tuple[str, str], list[BarData]] = {}  # overrides HISTORY per (local symbol or symbol, what)
 
     async def connectAsync(self, host: str, port: int, **kwargs: Any) -> "FakeIB":
         self.connect_args = {"host": host, "port": port, **kwargs}
@@ -140,6 +162,31 @@ class FakeIB:
     async def reqTickersAsync(self, *wanted: Contract) -> list[Ticker]:
         await self._maybe_hang("reqTickersAsync")
         return [TICKERS.get(c.localSymbol or c.symbol, Ticker(contract=c)) for c in wanted]
+
+    async def reqHistoricalDataAsync(
+        self,
+        contract: Contract,
+        endDateTime: str,
+        durationStr: str,
+        barSizeSetting: str,
+        whatToShow: str,
+        useRTH: bool,
+        formatDate: int = 1,
+        keepUpToDate: bool = False,
+    ) -> list[BarData]:
+        await self._maybe_hang("reqHistoricalDataAsync")
+        name = contract.localSymbol or contract.symbol
+        self.history_asks.append((name, durationStr, barSizeSetting, whatToShow, useRTH, keepUpToDate))
+        # Like paper TWS 2026-12-19: a refusal is an empty list plus an error event, never an exception.
+        if (name, whatToShow) in HISTORY_REFUSALS:
+            code, message = HISTORY_REFUSALS[(name, whatToShow)]
+            self.errorEvent.emit(20, 2106, "HMDS data farm connection is OK:ushmds", None)
+            self.errorEvent.emit(20, code, message, contract)
+            return []
+        if (name, whatToShow) in self.history:
+            return list(self.history[(name, whatToShow)])
+        intraday = not barSizeSetting.startswith(("1 day", "1 week", "1 month"))
+        return list(HISTORY.get((whatToShow, intraday), []))
 
     async def reqContractDetailsAsync(self, contract: Contract) -> list[ContractDetails]:
         await self._maybe_hang("reqContractDetailsAsync")
@@ -249,3 +296,36 @@ ACCOUNT_UPDATES: list[AccountValue] = [
     _av("$LEDGER-ExchangeRate", "1.00", "BASE"),
     _av("SettledCashByDate", "20250115:981000.00;20250116:990000.00", "BASE"),
 ]
+
+
+def _bars(start: date | datetime, step: timedelta, closes: list[float], volume: float, spread: float) -> list[BarData]:
+    """Bars in the shape paper TWS sent on 2026-12-19; prices and dates are made up. Weekend days are skipped for daily bars."""
+    out: list[BarData] = []
+    when = start
+    for close in closes:
+        while step >= timedelta(days=1) and when.weekday() >= 5:
+            when += timedelta(days=1)
+        out.append(
+            BarData(date=when, open=close - spread / 2, high=close + spread, low=close - spread, close=close, volume=volume, average=close, barCount=100)
+        )
+        when += step
+    return out
+
+
+# Canned history keyed by (whatToShow, intraday). Shapes as paper TWS sent them on 2026-12-19:
+# daily bars carry a date and intraday bars a UTC datetime at the bar's start; MIDPOINT volume
+# is -1; implied-volatility bars hold decimals, volume 1 and bar count 0.
+_DAILY = [6000.0 + 5 * i for i in range(25)]
+HISTORY: dict[tuple[str, bool], list[BarData]] = {
+    ("TRADES", False): _bars(date(2025, 1, 2), timedelta(days=1), _DAILY, 1000000.0, 20.0),
+    ("TRADES", True): _bars(datetime(2025, 1, 15, 14, 0, tzinfo=UTC), timedelta(hours=1), [6050.0 + i for i in range(8)], 20000.0, 2.0),
+    ("MIDPOINT", False): _bars(date(2025, 1, 2), timedelta(days=1), _DAILY, -1.0, 20.0),
+    ("OPTION_IMPLIED_VOLATILITY", False): [
+        BarData(date=date(2025, 1, 15), open=0.18, high=0.21, low=0.16, close=0.2, volume=1.0, average=0.19, barCount=0),
+        BarData(date=date(2025, 1, 16), open=0.2, high=0.22, low=0.17, close=0.19, volume=1.0, average=0.2, barCount=0),
+    ],
+}
+# (local symbol or symbol, whatToShow) -> the error paper TWS sent with an empty list
+HISTORY_REFUSALS: dict[tuple[str, str], tuple[int, str]] = {
+    ("SPX", "MIDPOINT"): (162, "Historical Market Data Service error message:No historical market data for SPX/IND@CBOE MidPoint 1d"),
+}

@@ -67,7 +67,7 @@ THEMES: dict[str, dict[str, str]] = {
 # ---------------------------------------------------------------- content
 
 # Tools that are merged and checked against paper TWS. Keep in step with docs/status.md.
-BUILT = {"get_connection_status", "get_account_summary", "get_account_balances", "search_contracts", "get_price_snapshot"}
+BUILT = {"get_connection_status", "get_account_summary", "get_account_balances", "search_contracts", "get_price_snapshot", "get_price_history"}
 
 TITLE = "What Claude can see through TWS"
 LEAD = (
