@@ -78,8 +78,8 @@ async def test_get_account_balances(wired: FakeIB) -> None:
     is_error, out = await call("get_account_balances")
     assert not is_error
     assert out["account"] == ACCOUNT and out["base_currency"] == "USD"
-    assert [row["currency"] for row in out["balances"]] == ["EUR", "USD"]
-    assert out["total"]["cash"] == 990000.0 and out["total"]["settled_cash"] == 981000.0
+    assert [row["currency"] for row in out["balances"]] == ["BASE", "EUR", "USD"]
+    assert out["balances"][0]["cash_balance"] == 990000.0 and out["balances"][0]["settled_cash"] == 990000.0
 
 
 async def test_get_account_balances_unknown_account_is_readable(wired: FakeIB) -> None:

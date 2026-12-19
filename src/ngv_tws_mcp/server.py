@@ -60,10 +60,12 @@ async def get_account_summary(account: str | None = None) -> dict[str, Any]:
 
 @mcp.tool(annotations=READ_ONLY)
 async def get_account_balances(account: str | None = None) -> dict[str, Any]:
-    """Cash, settled cash and accrued interest per currency, each in its own currency, with a total in the base currency.
+    """Cash, settled cash, accrued interest, net liquidation, stock value and P&L per currency, plus a BASE row totalling them in base_currency.
 
-    cash is TWS's total cash balance, which includes futures P&L. settled_cash is the amount settled on the
-    earliest date TWS lists; settled_cash_by_date holds every date. exchange_rate converts a currency to the base currency.
+    The fields match the hosted IBKR connector's tool, plus accrued_interest and settled_cash_by_date.
+    settled_cash is the amount on the latest date TWS lists, counting cash still settling; settled_cash_by_date
+    holds every date, and its earliest entry is what has settled so far.
+    exchange_rate converts a currency to the base currency. cash_balance includes futures P&L.
 
     account: account id; needed only when TWS manages more than one account and TWS_ACCOUNT is not set.
     """

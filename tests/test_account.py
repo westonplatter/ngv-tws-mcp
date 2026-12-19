@@ -61,34 +61,37 @@ async def test_several_accounts_flags_pnl_scope(fake: FakeIB) -> None:
 async def test_balances_map_each_currency(fake: FakeIB) -> None:
     out = await account.account_balances(fake)
     assert out["account"] == ACCOUNT and out["base_currency"] == "USD"
-    eur, usd = out["balances"]
-    assert usd == {
+    assert [row["currency"] for row in out["balances"]] == ["BASE", "EUR", "USD"]  # BASE first, like the IBKR connector
+    assert out["balances"][2] == {
         "currency": "USD",
-        "cash": 979000.0,
-        "settled_cash": 970000.0,
+        "cash_balance": 979000.0,
+        "settled_cash": 979000.0,  # the latest date, as the IBKR connector reports it
         "settled_cash_by_date": {"2025-01-15": 970000.0, "2025-01-16": 979000.0},
         "accrued_interest": 250.0,
+        "net_liquidation_value": 979250.0,
+        "stock_market_value": 0.0,
+        "unrealized_pnl": -250.5,
+        "realized_pnl": 40.25,
         "exchange_rate": 1.0,
     }
-    assert eur["currency"] == "EUR" and eur["cash"] == 10000.0 and eur["settled_cash"] == 10000.0
+    eur = out["balances"][1]
+    assert eur["cash_balance"] == 10000.0 and eur["settled_cash"] == 10000.0
     assert eur["accrued_interest"] == 20.0 and eur["exchange_rate"] == 1.1
 
 
-async def test_balances_total_comes_from_the_base_rows(fake: FakeIB) -> None:
-    out = await account.account_balances(fake)
-    assert out["total"] == {
-        "currency": "USD",
-        "cash": 990000.0,
-        "settled_cash": 981000.0,
-        "settled_cash_by_date": {"2025-01-15": 981000.0, "2025-01-16": 990000.0},
-        "accrued_interest": 272.0,
-    }
+async def test_balances_have_the_ibkr_connector_fields(fake: FakeIB) -> None:
+    # The hosted connector's per-currency fields, compared 2026-12-19. Ours may add fields, never drop one.
+    theirs = {"currency", "cash_balance", "settled_cash", "net_liquidation_value", "stock_market_value", "unrealized_pnl", "realized_pnl", "exchange_rate"}
+    for row in (await account.account_balances(fake))["balances"]:
+        assert theirs <= set(row)
+        assert set(row) - theirs == {"accrued_interest", "settled_cash_by_date"}
 
 
-async def test_balances_times_rate_sum_to_the_total(fake: FakeIB) -> None:
-    out = await account.account_balances(fake)
-    for key in ("cash", "settled_cash", "accrued_interest"):
-        assert sum(row[key] * row["exchange_rate"] for row in out["balances"]) == pytest.approx(out["total"][key])
+async def test_balances_times_rate_sum_to_the_base_row(fake: FakeIB) -> None:
+    base, *rows = (await account.account_balances(fake))["balances"]
+    assert base["currency"] == "BASE" and base["cash_balance"] == 990000.0 and base["settled_cash"] == 990000.0
+    for key in ("cash_balance", "settled_cash", "accrued_interest", "net_liquidation_value"):
+        assert sum(row[key] * row["exchange_rate"] for row in rows) == pytest.approx(base[key])
 
 
 async def test_balances_ask_tws_once_then_read_the_cache(fake: FakeIB) -> None:
@@ -101,8 +104,8 @@ async def test_balances_missing_or_unreadable_tag_is_null(fake: FakeIB, monkeypa
     rows = [row for row in ACCOUNT_UPDATES if not (row.currency == "EUR" and row.tag in ("$LEDGER-AccruedCash", "SettledCashByDate"))]
     rows.append(AccountValue(account=ACCOUNT, tag="SettledCashByDate", value="", currency="EUR", modelCode=""))
     monkeypatch.setattr("tests.fake_ib.ACCOUNT_UPDATES", rows)
-    eur = (await account.account_balances(fake))["balances"][0]
-    assert eur["cash"] == 10000.0 and eur["accrued_interest"] is None
+    eur = (await account.account_balances(fake))["balances"][1]
+    assert eur["cash_balance"] == 10000.0 and eur["accrued_interest"] is None
     assert eur["settled_cash"] is None and eur["settled_cash_by_date"] is None
 
 

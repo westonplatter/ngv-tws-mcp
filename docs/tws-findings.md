@@ -49,16 +49,46 @@ API" ticked from 2026-12-09 evening.
 
 Probed on Saturday 2026-12-19 with every market closed. The paper book holds USD only.
 
-| Date       | Finding                                                                                                                                                                                                               | What the code does                                                                                           |
-| ---------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------ |
-| 2026-12-19 | The account summary sends 25 `$LEDGER-` tags per currency and again as BASE. Three are cash: `CashBalance`, `TotalCashBalance` and `FxCashBalance`. `AccruedCash` is there too, as a ledger tag and as a summary tag. | `cash` is `TotalCashBalance` and `accrued_interest` is `AccruedCash`, each per currency.                     |
-| 2026-12-19 | `CashBalance` and `TotalCashBalance` were equal. `FuturesPNL` was 0.00 although the book holds futures, so the probe could not tell them apart. IBKR's documentation describes both as including futures P&L.         | One cash figure is returned, and the tool's description says it includes futures P&L.                        |
-| 2026-12-19 | The account summary sends no settled cash at all, in any currency or as a summary tag, although `ib_async` asks for `SettledCash`.                                                                                    | Balances are not read from the summary.                                                                      |
-| 2026-12-19 | Account updates (`reqAccountUpdatesAsync`) answered in under 0.1 s with 189 values: the same 25 ledger tags, tagged with the account id instead of "All", plus `SettledCashByDate` per currency and as BASE.          | `account_balances` reads every figure from the account-updates rows of the chosen account.                   |
-| 2026-12-19 | `SettledCashByDate` is a list, `date:amount;date:amount`. The first date was the probe date. The last amount equalled total cash. Variants ending `-S`, `-C` and `-P` split it by account segment.                    | `settled_cash` is the amount on the earliest date; `settled_cash_by_date` returns the whole list.            |
-| 2026-12-19 | A second account-updates request for the same account got no reply in 5 s and in 20 s, with no error code. The first request leaves a subscription that TWS keeps updating.                                           | The request is sent once per session, when the account has no cached values. Later calls read the cache.     |
-| 2026-12-19 | `$LEDGER-ExchangeRate` arrives per currency and was 1.00 for USD and for BASE. With one currency, amount times rate equals BASE trivially.                                                                            | Each row carries `exchange_rate`; `total` comes from the BASE rows. The sum is tested against the fake only. |
-| 2026-12-19 | The paper account id has a three-letter prefix, which the probe's masking and the data scan both missed.                                                                                                              | Both now match D plus one or two letters. `probe.py tool` masks account ids as `raw` does.                   |
+| Date       | Finding                                                                                                                                                                                                               | What the code does                                                                                                             |
+| ---------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------ |
+| 2026-12-19 | The account summary sends 25 `$LEDGER-` tags per currency and again as BASE. Three are cash: `CashBalance`, `TotalCashBalance` and `FxCashBalance`. `AccruedCash` is there too, as a ledger tag and as a summary tag. | `cash_balance` is `CashBalance` and `accrued_interest` is `AccruedCash`, each per currency.                                    |
+| 2026-12-19 | `CashBalance` and `TotalCashBalance` were equal. `FuturesPNL` was 0.00 although the book holds futures, so the probe could not tell them apart. IBKR's documentation describes both as including futures P&L.         | `CashBalance` is read, because the hosted connector's field is `cash_balance`. Which of the two it reads is not proven.        |
+| 2026-12-19 | The account summary sends no settled cash at all, in any currency or as a summary tag, although `ib_async` asks for `SettledCash`.                                                                                    | Balances are not read from the summary.                                                                                        |
+| 2026-12-19 | Account updates (`reqAccountUpdatesAsync`) answered in under 0.1 s with 189 values: the same 25 ledger tags, tagged with the account id instead of "All", plus `SettledCashByDate` per currency and as BASE.          | `account_balances` reads every figure from the account-updates rows of the chosen account.                                     |
+| 2026-12-19 | `SettledCashByDate` is a list, `date:amount;date:amount`. The first date was the probe date. The last amount equalled total cash. Variants ending `-S`, `-C` and `-P` split it by account segment.                    | `settled_cash` is the amount on the latest date, to match the hosted connector; `settled_cash_by_date` returns the whole list. |
+| 2026-12-19 | A second account-updates request for the same account got no reply in 5 s and in 20 s, with no error code. The first request leaves a subscription that TWS keeps updating.                                           | The request is sent once per session, when the account has no cached values. Later calls read the cache.                       |
+| 2026-12-19 | `$LEDGER-ExchangeRate` arrives per currency and was 1.00 for USD and for BASE. With one currency, amount times rate equals BASE trivially.                                                                            | Each row carries `exchange_rate`; the BASE row is returned first. The sum is tested against the fake only.                     |
+| 2026-12-19 | The paper account id has a three-letter prefix, which the probe's masking and the data scan both missed.                                                                                                              | Both now match D plus one or two letters. `probe.py tool` masks account ids as `raw` does.                                     |
+
+### Compared with the hosted IBKR connector
+
+On 2026-12-19 the connector was signed into the same paper account, so values
+could be compared as well as names. Its `get_account_balances` takes no input
+and returns `balances`: a `BASE` row, then one row per currency. Its fields are
+the ones IBKR's Web API ledger endpoint documents.
+
+| Connector field                                                                 | Ours                                                       | Outcome                                                                 |
+| ------------------------------------------------------------------------------- | ---------------------------------------------------------- | ----------------------------------------------------------------------- |
+| `cash_balance`                                                                  | was `cash`                                                 | Closed: renamed. Values equal.                                          |
+| `exchange_rate`                                                                 | `exchange_rate`                                            | Same.                                                                   |
+| `BASE` row first in `balances`                                                  | was a separate `total`                                     | Closed: the BASE row is in `balances`, first.                           |
+| `net_liquidation_value`, `stock_market_value`, `unrealized_pnl`, `realized_pnl` | were absent                                                | Closed: read from the same ledger rows. Values equal.                   |
+| `settled_cash`                                                                  | `settled_cash`                                             | Closed on one comparison: ours is the latest date TWS lists. See below. |
+| none                                                                            | `accrued_interest`                                         | Ours on purpose: the brief asks for it.                                 |
+| none                                                                            | `settled_cash_by_date`                                     | Ours on purpose: it is what TWS sends.                                  |
+| none                                                                            | `account`, `base_currency`, `note`, the `account` argument | Ours on purpose: TWS can manage several accounts.                       |
+
+**Settled cash.** TWS listed two dates: a lower amount on the probe date and
+a higher one on the next business day, equal to the cash balance. The
+connector reported the higher one. IBKR's Web API documentation says only
+"total settled cash", and its examples also show it equal to the cash balance.
+
+`settled_cash` is therefore the amount on the latest date, which matched the
+connector, and `settled_cash_by_date` keeps the rest. This rests on one
+comparison. Whether the connector reads the last date, the cash balance, or a
+source TWS does not expose is not known. To settle it: with a stock trade
+settling on paper, on a weekday, read both tools and see which TWS entry the
+connector follows.
 
 Not settled by this probe:
 

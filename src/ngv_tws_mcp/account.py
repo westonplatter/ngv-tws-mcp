@@ -24,14 +24,30 @@ LEDGER_TAGS: dict[str, str] = {
 # Balances come from the account-updates request, not the summary. Paper TWS (2026-12-19)
 # sends settled cash only there, as "SettledCashByDate", and tags those rows with the
 # account id. Every tag arrives once per currency and once more as BASE.
+# Output keys follow the hosted IBKR connector's get_account_balances where it has the field
+# (compared 2026-12-19); accrued_interest and settled_cash_by_date are added on top.
 BALANCE_TAGS: dict[str, str] = {
-    "$LEDGER-TotalCashBalance": "cash",
+    "$LEDGER-CashBalance": "cash_balance",
     "$LEDGER-AccruedCash": "accrued_interest",
+    "$LEDGER-NetLiquidationByCurrency": "net_liquidation_value",
+    "$LEDGER-StockMarketValue": "stock_market_value",
+    "$LEDGER-UnrealizedPnL": "unrealized_pnl",
+    "$LEDGER-RealizedPnL": "realized_pnl",
     "$LEDGER-ExchangeRate": "exchange_rate",
 }
 SETTLED_TAG = "SettledCashByDate"
 BASE_CURRENCY_TAG = "TotalCashValue"  # not a ledger row, so its currency is the base currency's name
-BALANCE_KEYS = ("cash", "settled_cash", "settled_cash_by_date", "accrued_interest", "exchange_rate")
+BALANCE_KEYS = (
+    "cash_balance",
+    "settled_cash",
+    "settled_cash_by_date",
+    "accrued_interest",
+    "net_liquidation_value",
+    "stock_market_value",
+    "unrealized_pnl",
+    "realized_pnl",
+    "exchange_rate",
+)
 
 
 class AccountError(ValueError):
@@ -93,7 +109,7 @@ async def account_summary(ib: Any, account: str | None = None, default: str = ""
 
 
 async def account_balances(ib: Any, account: str | None = None, default: str = "") -> dict[str, Any]:
-    """Cash, settled cash and accrued interest for one account, per currency and in total."""
+    """Cash, settled cash, accrued interest and market values for one account: a BASE row, then one row per currency."""
     chosen = pick_account(ib, account, default)
     # Ask once per session, then read what TWS keeps pushing. A repeat request for an
     # account already subscribed got no reply on paper TWS (2026-12-19).
@@ -110,18 +126,18 @@ async def account_balances(ib: Any, account: str | None = None, default: str = "
             dated = _settled_by_date(row.value)
             entry = by_currency.setdefault(row.currency, dict.fromkeys(BALANCE_KEYS))
             entry["settled_cash_by_date"] = dated or None
-            entry["settled_cash"] = dated[min(dated)] if dated else None
+            # The latest date, which is the figure the hosted IBKR connector reported (one comparison, 2026-12-19).
+            entry["settled_cash"] = dated[max(dated)] if dated else None
     if not by_currency:
         raise AccountError(f"TWS returned no balance values for account {chosen}.")
-    total = by_currency.pop(LEDGER_BASE, dict.fromkeys(BALANCE_KEYS))
-    del total["exchange_rate"]
+    # BASE first, as the hosted IBKR connector orders its rows.
+    order = sorted(by_currency, key=lambda currency: (currency != LEDGER_BASE, currency))
     notes = ["TWS pushes balance changes when a position changes, and otherwise every three minutes at most."]
     if len(ib.managedAccounts()) > 1:
         notes.append("TWS streams balances for one account at a time, so an account asked for earlier may show old figures.")
     return {
         "account": chosen,
         "base_currency": base_currency,
-        "balances": [{"currency": currency, **by_currency[currency]} for currency in sorted(by_currency)],
-        "total": {"currency": base_currency, **total},
+        "balances": [{"currency": currency, **by_currency[currency]} for currency in order],
         "note": " ".join(notes),
     }

@@ -103,7 +103,7 @@ In the brief's build order.
 | `search_contracts`      | yes    | yes   | yes    | yes     | [#6](https://github.com/westonplatter/ngv-tws-mcp/pull/6)   |                                                       |
 | `get_price_snapshot`    | yes    | yes   | yes    | yes     | [#6](https://github.com/westonplatter/ngv-tws-mcp/pull/6)   | Probed in the evening session only                    |
 | `get_account_summary`   | yes    | yes   | yes    | yes     | [#7](https://github.com/westonplatter/ngv-tws-mcp/pull/7)   | Realized and unrealized P&L come from the ledger rows |
-| `get_account_balances`  | yes    | yes   | yes    | yes     | [#20](https://github.com/westonplatter/ngv-tws-mcp/pull/20) | Reads account updates; USD only on paper              |
+| `get_account_balances`  | yes    | yes   | yes    | yes     | [#20](https://github.com/westonplatter/ngv-tws-mcp/pull/20) | Reads account updates; fields match IBKR's tool       |
 | `get_price_history`     | no     | no    | no     | no      |                                                             | Next                                                  |
 | `get_option_chain`      | no     | no    | no     | no      |                                                             |                                                       |
 | `get_option_quotes`     | no     | no    | no     | no      |                                                             | Settles whether Greeks arrive on a snapshot           |
@@ -144,15 +144,16 @@ checked on paper until one is added.
 
 ## Open and deferred
 
-| Item                                                                            | State                                                  |
-| ------------------------------------------------------------------------------- | ------------------------------------------------------ |
-| `replaceFA` is outside the order lock                                           | Deferred; see [tws-findings.md](tws-findings.md)       |
-| Parity comparison with the hosted IBKR connector                                | Deferred until the connector is authenticated          |
-| Model Greeks on an option snapshot versus a short stream                        | Unchecked; settle in the `get_option_quotes` pass      |
-| Snapshot behaviour when a market is fully closed                                | Unchecked                                              |
-| black and isort disagree on import lines of 88 to 160 characters                | Worked around in two test files; repo config unchanged |
-| `TWS_REQUEST_TIMEOUT` is not in the build brief's settings list                 | Added in code; brief not updated                       |
-| `account.py` is a new module the build brief and `AGENTS.md` layout do not list | Added in code; brief and layout not updated            |
-| Default risk-free rate (`TWS_RATE`, 0.04)                                       | Needs Weston's decision before shipping                |
-| `get_account_balances` on a live trading account                                | Unchecked; confirm account updates answer the same way |
-| `get_account_balances` with a second currency, and with several accounts        | Unchecked; see [tws-findings.md](tws-findings.md)      |
+| Item                                                                            | State                                                        |
+| ------------------------------------------------------------------------------- | ------------------------------------------------------------ |
+| `replaceFA` is outside the order lock                                           | Deferred; see [tws-findings.md](tws-findings.md)             |
+| Parity comparison with the hosted IBKR connector                                | Done for `get_account_balances` only; four built tools to go |
+| Model Greeks on an option snapshot versus a short stream                        | Unchecked; settle in the `get_option_quotes` pass            |
+| Snapshot behaviour when a market is fully closed                                | Unchecked                                                    |
+| black and isort disagree on import lines of 88 to 160 characters                | Worked around in two test files; repo config unchanged       |
+| `TWS_REQUEST_TIMEOUT` is not in the build brief's settings list                 | Added in code; brief not updated                             |
+| `account.py` is a new module the build brief and `AGENTS.md` layout do not list | Added in code; brief and layout not updated                  |
+| Default risk-free rate (`TWS_RATE`, 0.04)                                       | Needs Weston's decision before shipping                      |
+| `get_account_balances` on a live trading account                                | Unchecked; confirm account updates answer the same way       |
+| `get_account_balances` with a second currency, and with several accounts        | Unchecked; see [tws-findings.md](tws-findings.md)            |
+| `settled_cash` matches IBKR's connector on one comparison only                  | Recheck with a trade settling on paper, on a weekday         |
