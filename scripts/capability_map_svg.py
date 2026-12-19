@@ -207,10 +207,17 @@ COMPARE: list[tuple[str, ...]] = [
     ("Greeks when data is delayed", "[y:yes] computed locally, Black-76 or Black-Scholes", "[n:no]"),
 ]
 VERDICT = [
-    ("Use the IBKR connector for", ["Balances, allocation, open orders and fills", "Drafting a trade ticket to approve in TWS", "Checking the account from your phone or the web"]),
+    (
+        "Use the IBKR connector for",
+        ["Balances, allocation, open orders and fills", "Drafting a trade ticket to approve in TWS", "Checking the account from your phone or the web"],
+    ),
     (
         "Use ngv-tws-mcp for",
-        ["Futures and stock option chains and strikes", "Greeks per contract and net risk across the book", "Paper-account testing and tools you shape yourself"],
+        [
+            "Futures and stock option chains and strikes",
+            "Greeks per contract and net risk across the book",
+            "Paper-account testing and tools you shape yourself",
+        ],
     ),
 ]
 FOOTNOTE = (
@@ -371,7 +378,9 @@ def para(cv: Canvas, x: float, y: float, s: str, width: float, size: float = 15,
     return len(wrap(s, width, size, mono, weight >= 600)) * line_h
 
 
-def chips(cv: Canvas, x: float, y: float, items: list[str], width: float, size: float = 12.5, bg: str = "code", stroke: str = "none", fill: str = "ink") -> float:
+def chips(
+    cv: Canvas, x: float, y: float, items: list[str], width: float, size: float = 12.5, bg: str = "code", stroke: str = "none", fill: str = "ink"
+) -> float:
     """A wrapping row of small mono labels. Returns the height used."""
     h, gap = size + 8, 5
     cx, cy = x, y
@@ -667,7 +676,14 @@ def tool_index(cv: Canvas, y: float) -> float:
         rows.append(Row([first, check, name, Cell(does, dim=not on), Cell(comment, fill="muted", size=12.5, dim=not on)]))
     widths = [226.0, 70.0, 214.0, 300.0, 270.0]
     start = y
-    y += table(cv, PAD, y, widths, [("IBKR connector tool", "l"), ("In v1", "c"), ("Our tool name, if different", "l"), ("What ours does", "l"), ("Comment", "l")], rows)
+    y += table(
+        cv,
+        PAD,
+        y,
+        widths,
+        [("IBKR connector tool", "l"), ("In v1", "c"), ("Our tool name, if different", "l"), ("What ours does", "l"), ("Comment", "l")],
+        rows,
+    )
     # The "new" tag sits after each new tool's name in the third column.
     heights = [max(cell_height(c, w) for c, w in zip(r.cells, widths, strict=False)) + 2 * ROW_PAD for r in rows]
     cy = start + 30
