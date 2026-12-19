@@ -108,7 +108,7 @@ In the brief's build order.
 | `get_account_summary`   | yes    | yes   | yes    | yes     | [#7](https://github.com/westonplatter/ngv-tws-mcp/pull/7)   | Realized and unrealized P&L come from the ledger rows |
 | `get_account_balances`  | yes    | yes   | yes    | yes     | [#20](https://github.com/westonplatter/ngv-tws-mcp/pull/20) | Reads account updates; fields match IBKR's tool       |
 | `get_price_history`     | no     | no    | no     | no      |                                                             | Next                                                  |
-| `get_option_chain`      | yes    | yes   | yes    | partly  | [#25](https://github.com/westonplatter/ngv-tws-mcp/pull/25) | Via MCP: AAPL strikes; futures had no price yet       |
+| `get_option_chain`      | yes    | yes   | yes    | partly  | [#25](https://github.com/westonplatter/ngv-tws-mcp/pull/25) | Via MCP: AAPL strikes, ids; futures had no price yet  |
 | `get_option_quotes`     | no     | no    | no     | no      |                                                             | Settles whether Greeks arrive on a snapshot           |
 | `get_account_positions` | partly | no    | no     | no      |                                                             | Needs `greeks.py`. The positions request answers      |
 | `get_portfolio_risk`    | no     | no    | no     | no      |                                                             | Needs `greeks.py`                                     |
@@ -155,9 +155,9 @@ checked on paper until one is added.
 | Parity comparison with the hosted IBKR connector                                | Done for `get_account_balances` and `get_option_chain`; four built tools to go                        |
 | Model Greeks on an option snapshot versus a short stream                        | Unchecked; settle in the `get_option_quotes` pass                                                     |
 | Snapshot behaviour when a market is fully closed                                | Seen 2026-12-19: futures close in 12 to 14 s or never; see [tws-findings.md](tws-findings.md)         |
-| `get_option_chain` in the regular session                                       | Owed: futures strike windows, today's expiry in the list                                              |
+| `get_option_chain` in the regular session                                       | Owed: futures strike windows with ids and descriptions, today's expiry in the list                    |
 | `get_option_chain` roll window and roots other than MES, CL, ES and AAPL        | Unchecked                                                                                             |
-| `get_option_chain` leaves out IBKR's `regular`, descriptions and ids            | Weston's call. `regular`: no TWS source. Descriptions: a request per expiry, format unknown           |
+| `get_option_chain` leaves out IBKR's `regular`, `id`, `current_expiration`      | On hold (Weston, 2026-12-19). A class-name rule matched 312 of 312; see tws-findings                  |
 | black and isort disagree on import lines of 88 to 160 characters                | Worked around in two test files; repo config unchanged                                                |
 | `TWS_REQUEST_TIMEOUT` is not in the build brief's settings list                 | Added in code; brief not updated                                                                      |
 | `account.py` is a new module the build brief and `AGENTS.md` layout do not list | Added in code; brief and layout not updated                                                           |
