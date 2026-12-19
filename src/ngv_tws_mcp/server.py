@@ -105,22 +105,26 @@ async def get_option_chain(
     max_expiries: int = 6,
     strikes_around_atm: int = 10,
 ) -> dict[str, Any]:
-    """List option expirations for a future or a stock, nearest first, each with its trading class, days to expiry, multiplier and the strikes nearest the underlying price, with call and put contract ids and descriptions. No prices or Greeks: use get_option_quotes.
+    """List option expirations for a future or a stock, nearest first (on a shared date the regular class first, then by class name, as IBKR orders them), each with its trading class, days to expiry, multiplier and the strikes nearest the underlying price, with call and put contract ids and descriptions. No prices or Greeks: use get_option_quotes.
 
     Field names follow the hosted IBKR connector (expirations rows with id, date as YYYYMMDD, trading_class
     and regular; current_expiration; exchange, currency, and contracts rows with strike as a string,
     call_contract_id, call_description, put_contract_id and put_description). regular (the standard
-    monthly) is derived from the class name and date, as no TWS field carries it. current_expiration is
-    the first regular expiration of any class, even outside the rows returned, and never one that is not
-    regular; it is null, with a note, when no expiration read is regular or the months read cannot settle
-    it (a month given, or a stopped walk).
+    monthly) is derived from the class name and date, as no TWS field carries it. strike is IBKR's: where
+    TWS lists a root's strikes with a price magnifier (ZC in cents), it is divided by it, and the
+    descriptions keep the listed units, as IBKR's do. current_expiration is the first regular expiration
+    of any class, else the first expiration, even outside the rows returned; it is null, with a note,
+    when the months read cannot settle it (a month given, a stopped walk, or none regular within the
+    twelve months read).
     Ours on top: days_to_expiry, multiplier, underlying, underlying_price (last, else mid, else close)
     and strikes_verified.
 
     Each strike in the window is checked against TWS: strikes with no contract on that date drop out, a
     side with no contract is null, and strikes_verified is true. If TWS is slow to answer, the listed
     strikes stay with null ids and descriptions, strikes_verified is true only when the class lists that
-    one expiry, and the note says so. With no underlying price (market closed), expirations come back
+    one expiry, and the note says so; the same goes for a strike TWS refuses with any error but "no
+    security definition". A side where TWS sends several contracts and none alone is the one asked for is
+    null, with a note. With no underlying price (market closed), expirations come back
     with no strikes and a note. If TWS is slow to send a later month's chain, the walk stops there and the
     note says so. IBKR's *_contract_id_ex are not returned.
 

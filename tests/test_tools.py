@@ -4,9 +4,10 @@ import asyncio
 import json
 from typing import Any
 
+import pytest
 from mcp import Client
 
-from ngv_tws_mcp import server
+from ngv_tws_mcp import contracts, server
 from tests.fake_ib import ACCOUNT, FakeIB
 
 
@@ -107,7 +108,8 @@ async def test_get_account_balances_retry_after_timeout_is_readable_then_answers
     assert wired.updates_for == [ACCOUNT]
 
 
-async def test_get_option_chain_defaults(wired: FakeIB) -> None:
+async def test_get_option_chain_defaults(wired: FakeIB, monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(contracts, "ID_FLOOR", 0.0)  # the fixture's 0.05 s timeout is below the floor; the fake answers at once
     is_error, out = await call("get_option_chain", {"symbol": "MES"})
     assert not is_error
     rows = out["expirations"]

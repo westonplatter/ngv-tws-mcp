@@ -5,7 +5,7 @@ from datetime import date
 from typing import Any
 
 import pytest
-from ib_async import Contract, ContractDetails
+from ib_async import IB, Contract, ContractDetails
 
 from ngv_tws_mcp import contracts
 from tests import fake_ib
@@ -192,7 +192,7 @@ async def test_option_chain_expiry_cap_keeps_the_nearest(fake: FakeIB) -> None:
     out = await contracts.option_chains(fake, "MES", max_expiries=2)
     assert [r["date"] for r in out["expirations"]] == ["20261211", "20261214"]
     assert len(fake.chain_requests) == 2  # every month is read before the cut
-    assert out["note"].startswith("current_expiration is null")  # the only note: every row is a single-expiry class from the priced front month
+    assert "note" not in out  # every row is a single-expiry class from the priced front month
 
 
 async def test_option_chain_class_filter(fake: FakeIB) -> None:
@@ -271,7 +271,8 @@ async def test_option_chain_con_ids_only_in_id_fields(fake: FakeIB) -> None:
     ("sec_type", "trading_class", "expiry", "listed", "regular"),
     [
         ("FOP", "LO", "20270114", [], True),  # a class with no digit in its name is the monthly, on any date
-        ("FOP", "EW", "20261231", [], True),
+        ("FOP", "EW", "20261231", [], True),  # ES end of month: regular at IBKR
+        ("FOP", "OCD", "20261224", [], True),  # ZC short-dated new crop: regular at IBKR
         ("FOP", "LO2", "20270108", [], False),  # a digit: a weekly
         ("FOP", "MS3E", "20270115", [], False),  # even on the third Friday
         ("OPT", "AAPL", "20270115", [], True),  # the third Friday
@@ -311,6 +312,10 @@ async def test_option_chain_expiration_ids(fake: FakeIB) -> None:
         ("AAPL", {"max_expiries": 1}, "345678901@SMART/OPT/SMART/20261218/AAPL/1"),  # outside the rows returned
         ("CL", {}, "400000007@NYMEX/FOP/NYMEX/20270114/LO/1"),
         ("CL", {"trading_class": "LO2"}, "400000007@NYMEX/FOP/NYMEX/20270114/LO/1"),  # IBKR has no class filter
+        ("MES", {}, "400000002@CME/FOP/CME/20261211/MS2E/0"),  # none regular: the first expiration, as IBKR does
+        ("MES", {"trading_class": "MS4E"}, "400000002@CME/FOP/CME/20261211/MS2E/0"),
+        ("ZC", {}, f"{fake_ib.ZCZ7}@CBOT/FOP/CBOT/20261224/OCD/1"),  # a shared date: IBKR's class order, OCD before OZC
+        ("ZC", {"trading_class": "OZC", "max_expiries": 1}, f"{fake_ib.ZCZ7}@CBOT/FOP/CBOT/20261224/OCD/1"),
     ],
 )
 async def test_option_chain_current_expiration(fake: FakeIB, symbol: str, kwargs: dict[str, Any], current: str) -> None:
@@ -318,11 +323,10 @@ async def test_option_chain_current_expiration(fake: FakeIB, symbol: str, kwargs
     assert out["current_expiration"] == current and "current_expiration" not in out.get("note", "")
 
 
-@pytest.mark.parametrize("kwargs", [{}, {"trading_class": "MS4E"}])
-async def test_option_chain_current_expiration_null_when_none_is_regular(fake: FakeIB, kwargs: dict[str, Any]) -> None:
-    out = await contracts.option_chains(fake, "MES", **kwargs)  # IBKR gives the first expiration (MS2E), which is not regular
-    assert not any(r["regular"] for r in out["expirations"])
-    assert out["current_expiration"] is None and "no expiration read is regular" in out["note"]
+async def test_option_chain_current_expiration_null_when_none_is_regular_past_the_walk(fake: FakeIB, monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(contracts, "MAX_FUTURES_WALKED", 1)  # MESH7 is not read: IBKR's first expiration could be on it
+    out = await contracts.option_chains(fake, "MES")
+    assert out["current_expiration"] is None and "no expiration read is regular" in out["note"] and "only the nearest 1 were read" in out["note"]
 
 
 async def test_option_chain_current_expiration_null_when_months_are_missing(fake: FakeIB) -> None:
@@ -425,6 +429,12 @@ def test_option_description_matches_the_connector(details: ContractDetails, text
     assert contracts.option_description(details) == text
 
 
+def test_option_description_strike_is_in_chain_units() -> None:
+    d = _details("FOP", "ZC", "3CA", "20261221", 4.425, "C", "5000", "CBOT")
+    d.priceMagnifier = 100  # ZC's option details: strike 4.425 dollars, 442.5 in the chain and in IBKR's text
+    assert contracts.option_description(d) == "ZC (3CA) Dec21'26 442.5 Call Fut.Option(5000) @CBOT"
+
+
 async def test_option_chain_one_silent_month_keeps_the_others_strikes(fake: FakeIB) -> None:
     fake.silent_tickers.add("MESH7")
     out = await contracts.option_chains(fake, "MES", price_wait=0.05)
@@ -518,3 +528,102 @@ async def test_option_chain_rejects_bad_counts(fake: FakeIB, kwargs: dict[str, i
 @pytest.mark.parametrize(("strike", "text"), [(6800.0, "6800"), (55.5, "55.5"), (70.75, "70.75"), (342.5, "342.5"), (0.05, "0.05")])
 def test_strike_text_matches_the_connector(strike: float, text: str) -> None:
     assert contracts.strike_text(strike) == text
+
+
+async def test_option_chain_magnified_strikes_are_ibkrs(fake: FakeIB) -> None:
+    out = await contracts.option_chains(fake, "ZC", trading_class="OZC", max_expiries=1, strikes_around_atm=1)
+    (row,) = out["expirations"]
+    assert row["underlying_price"] == 441.5  # cents, like the chain: the window is centred on 440
+    assert [c["strike"] for c in row["contracts"]] == ["4.35", "4.4", "4.45"]  # IBKR's strike: the chain's over the magnifier
+    assert [c.strike for c in fake.option_requests] == [435.0, 440.0, 445.0]  # asked in chain units, as TWS needs
+    assert row["contracts"][1]["call_description"] == "ZC (OZC) Mar'27 440 Call Fut.Option(5000) @CBOT"  # the chain's units
+    assert row["contracts"][1]["put_contract_id"] == fake_ib.option_con_id("OZC", "20261224", 440.0, "P")
+
+
+async def test_option_chain_magnified_strikes_without_answers(fake: FakeIB) -> None:
+    fake.silent_option_classes.add("OZC")  # unanswered rows take the magnifier from the future's details
+    out = await contracts.option_chains(fake, "ZC", trading_class="OZC", max_expiries=1, strikes_around_atm=0, budget=0.5)
+    assert out["expirations"][0]["contracts"] == [
+        {"strike": "4.4", "call_contract_id": None, "call_description": None, "put_contract_id": None, "put_description": None}
+    ]
+
+
+async def test_option_chain_shared_dates_in_ibkrs_class_order(fake: FakeIB) -> None:
+    rows = (await contracts.option_chains(fake, "ZC", strikes_around_atm=0))["expirations"]
+    assert [(r["date"], r["trading_class"], r["underlying"]) for r in rows] == [
+        ("20261224", "OCD", "ZCZ7"),  # the later future first: IBKR orders a shared date by class name
+        ("20261224", "OZC", "ZCH7"),
+        ("20270108", "CN2", "ZCZ7"),
+        ("20270108", "ZC2", "ZCH7"),
+        ("20270122", "OZC", "ZCH7"),
+    ]
+    cut = (await contracts.option_chains(fake, "ZC", max_expiries=1, strikes_around_atm=0))["expirations"]
+    assert [(r["date"], r["trading_class"]) for r in cut] == [("20261224", "OCD")]
+
+
+async def test_option_chain_shared_date_lists_the_regular_class_first(fake: FakeIB, monkeypatch: pytest.MonkeyPatch) -> None:
+    aapl = fake_ib._chain("SMART", 345678901, "AAPL", "100", ["20261211", "20261218"], fake_ib._AAPL)
+    weekly = fake_ib._chain("SMART", 345678901, "2AAPL", "100", ["20261211", "20261218"], fake_ib._AAPL)
+    monkeypatch.setitem(fake_ib.CHAINS, 345678901, [aapl, weekly])
+    rows = (await contracts.option_chains(fake, "AAPL", strikes_around_atm=0))["expirations"]
+    assert [(r["date"], r["trading_class"]) for r in rows] == [  # as IBKR lists NVDA and 2NVDA
+        ("20261211", "2AAPL"),  # neither regular: by class name
+        ("20261211", "AAPL"),
+        ("20261218", "AAPL"),  # the third Friday: the regular class first
+        ("20261218", "2AAPL"),
+    ]
+
+
+async def test_option_chain_refusal_other_than_no_definition_keeps_the_strike(fake: FakeIB) -> None:
+    fake.option_refusals[("AAPL", "20261218", 347.5)] = 162  # anything but 200 says nothing about the strike
+    fake.option_noise = [(-1, 2104), (999999, 162)]  # errors for no request and for another request are not ours
+    out = await contracts.option_chains(fake, "AAPL", max_expiries=2, strikes_around_atm=1)
+    dec11, dec18 = out["expirations"]
+    assert [c["strike"] for c in dec11["contracts"]] == ["345", "350"] and dec11["strikes_verified"]  # 347.5: error 200, so none
+    assert [c["strike"] for c in dec18["contracts"]] == ["345", "347.5", "350"] and not dec18["strikes_verified"]
+    assert {v for k, v in dec18["contracts"][1].items() if k != "strike"} == {None}
+    assert "TWS refused some option contract requests for AAPL 20261218 (error 162)" in out["note"]
+    assert "did not send every option contract" not in out["note"] and "AAPL 20261211" not in out["note"]
+
+
+async def test_option_chain_unreadable_request_id_counts_as_unanswered(fake: FakeIB, monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(contracts, "_next_req_id", lambda _ib: None)  # an empty answer can then not be told from a refusal
+    row = (await contracts.option_chains(fake, "AAPL", max_expiries=1, strikes_around_atm=1))["expirations"][0]
+    assert [c["strike"] for c in row["contracts"]] == ["345", "347.5", "350"] and not row["strikes_verified"]
+
+
+def test_ib_async_still_keeps_the_next_request_id() -> None:
+    assert contracts._next_req_id(IB()) == IB().client._reqIdSeq  # ib_async 3.1.0; an upgrade that drops it fails here
+
+
+async def test_option_chain_several_matches_for_one_right(fake: FakeIB) -> None:
+    fake.option_extras[("AAPL", "20261218", 347.5)] = [("C", "100")]  # two calls alike: no way to choose
+    fake.option_extras[("AAPL", "20261218", 350.0)] = [("P", "150")]  # an adjusted put: the chain's multiplier picks
+    out = await contracts.option_chains(fake, "AAPL", max_expiries=2, strikes_around_atm=1)
+    k347, k350 = out["expirations"][1]["contracts"][1:]
+    assert k347["call_contract_id"] is None and k347["call_description"] is None and k347["put_contract_id"] is not None
+    assert k350["put_contract_id"] == fake_ib.option_con_id("AAPL", "20261218", 350.0, "P") and k350["put_description"] == "AAPL DEC 18 '26 350 Put"
+    assert "TWS sent several contracts for AAPL 20261218 347.5 call, none of them alone the one asked for" in out["note"]
+    assert "350" not in out["note"]
+
+
+async def test_option_chain_worker_failure_raises(fake: FakeIB, monkeypatch: pytest.MonkeyPatch) -> None:
+    real = fake_ib.option_details
+
+    def failing(wanted: Contract) -> list[ContractDetails]:
+        if wanted.strike == 347.5:
+            raise RuntimeError("boom")
+        return real(wanted)
+
+    monkeypatch.setattr(fake_ib, "option_details", failing)
+    with pytest.raises(RuntimeError, match="boom"):
+        await contracts.option_chains(fake, "AAPL", max_expiries=1, strikes_around_atm=1, budget=0.5)
+    assert fake.errorEvent.handlers == []  # the error handler is removed
+
+
+async def test_option_chain_no_fan_out_below_the_floor(fake: FakeIB, monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(contracts, "ID_FLOOR", 10.0)  # less time left than the floor: nothing is sent
+    out = await contracts.option_chains(fake, "AAPL", max_expiries=1, strikes_around_atm=1, budget=5.0)
+    assert fake.option_requests == []
+    assert [c["strike"] for c in out["expirations"][0]["contracts"]] == ["345", "347.5", "350"]
+    assert "TWS did not send every option contract for AAPL 20261211 within" in out["note"]
