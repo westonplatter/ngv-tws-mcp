@@ -117,6 +117,12 @@ def test_black_scholes_greeks_match_finite_differences(right: Right) -> None:
 # Bad inputs raise; the solve never does.
 
 
+PRICERS = [greeks.black76, greeks.black_scholes]
+MODELS: list[greeks.Model] = ["black76", "black_scholes"]
+NON_FINITE = [math.nan, math.inf, -math.inf]
+
+
+@pytest.mark.parametrize("price_fn", PRICERS)
 @pytest.mark.parametrize(
     ("inputs", "vol"),
     [
@@ -126,9 +132,34 @@ def test_black_scholes_greeks_match_finite_differences(right: Right) -> None:
         (OptionInputs("C", F, K, T, RATE), 0.0),
     ],
 )
-def test_pricing_rejects_bad_inputs(inputs: OptionInputs, vol: float) -> None:
+def test_pricing_rejects_bad_inputs(price_fn: Callable[[OptionInputs, float], OptionValue], inputs: OptionInputs, vol: float) -> None:
     with pytest.raises(ValueError):
-        greeks.black76(inputs, vol)
+        price_fn(inputs, vol)
+
+
+def _with(field: str, value: float) -> OptionInputs:
+    """Valid futures-option inputs with one field replaced."""
+    fields = {"right": "C", "underlying": F, "strike": K, "years": T, "rate": RATE, "dividend_yield": DIV}
+    fields[field] = value
+    return OptionInputs(**fields)  # type: ignore[arg-type]
+
+
+INPUT_FIELDS = ["underlying", "strike", "years", "rate", "dividend_yield"]
+
+
+@pytest.mark.parametrize("price_fn", PRICERS)
+@pytest.mark.parametrize("field", INPUT_FIELDS)
+@pytest.mark.parametrize("bad", NON_FINITE)
+def test_pricing_rejects_non_finite_inputs(price_fn: Callable[[OptionInputs, float], OptionValue], field: str, bad: float) -> None:
+    with pytest.raises(ValueError, match=field):
+        price_fn(_with(field, bad), VOL)
+
+
+@pytest.mark.parametrize("price_fn", PRICERS)
+@pytest.mark.parametrize("bad", NON_FINITE)
+def test_pricing_rejects_non_finite_vol(price_fn: Callable[[OptionInputs, float], OptionValue], bad: float) -> None:
+    with pytest.raises(ValueError, match="vol"):
+        price_fn(OptionInputs("C", F, K, T, RATE), bad)
 
 
 # Implied volatility
@@ -180,10 +211,57 @@ def test_solve_is_null_at_or_past_expiry(years: float) -> None:
 
 def test_solve_is_null_for_a_non_positive_mid() -> None:
     result = greeks.implied_greeks("black_scholes", OptionInputs("P", S, SK, T, RATE), 0.0)
-    assert result.value is None and result.reason is not None
+    assert result.iv is None and result.value is None
+    assert result.reason == "underlying, strike and mid must be positive"
+
+
+# ib_async reports a missing bid, ask or last as NaN: every such input gives a null and a reason,
+# never a made-up volatility or finite-looking Greeks.
+
+
+@pytest.mark.parametrize("model", MODELS)
+@pytest.mark.parametrize("bad", NON_FINITE)
+def test_solve_is_null_for_a_non_finite_mid(model: greeks.Model, bad: float) -> None:
+    result = greeks.implied_greeks(model, OptionInputs("C", F, K, T, RATE), bad)
+    assert result.iv is None and result.value is None
+    assert result.reason == "inputs must be finite numbers; missing or non-finite: mid"
+
+
+@pytest.mark.parametrize("model", MODELS)
+@pytest.mark.parametrize("field", INPUT_FIELDS)
+@pytest.mark.parametrize("bad", NON_FINITE)
+def test_solve_is_null_for_a_non_finite_input(model: greeks.Model, field: str, bad: float) -> None:
+    result = greeks.implied_greeks(model, _with(field, bad), 400.0)
+    assert result.iv is None and result.value is None
+    assert result.reason == f"inputs must be finite numbers; missing or non-finite: {field}"
+
+
+def test_solve_names_every_non_finite_input() -> None:
+    result = greeks.implied_greeks("black76", OptionInputs("C", math.nan, K, T, RATE), math.nan)
+    assert result.reason == "inputs must be finite numbers; missing or non-finite: mid, underlying"
+
+
+@pytest.mark.parametrize("model", ["blackscholes", "Black76", "bs", ""])
+def test_solve_raises_on_an_unknown_model(model: str) -> None:
+    with pytest.raises(ValueError, match="model"):
+        greeks.implied_greeks(model, OptionInputs("C", F, K, T, RATE), 400.0)  # type: ignore[arg-type]
+
+
+def test_solve_raises_on_a_bad_right_before_any_market_check() -> None:
+    # A bad right is a programming error, raised even when the market data is also bad.
+    with pytest.raises(ValueError, match="right"):
+        greeks.implied_greeks("black76", OptionInputs("X", F, K, T, RATE), math.nan)  # type: ignore[arg-type]
 
 
 def test_years_to_expiry_is_calendar_days_over_365() -> None:
     now = datetime(2026, 12, 19, 15, 0, tzinfo=timezone.utc)
     assert greeks.years_to_expiry(now + timedelta(days=73), now) == pytest.approx(0.2)
     assert greeks.years_to_expiry(now - timedelta(hours=1), now) < 0
+
+
+def test_years_to_expiry_across_time_zones() -> None:
+    # A 16:00 New York expiry (UTC-5 in December) against a UTC clock: 21:00 UTC, six hours on.
+    new_york = timezone(timedelta(hours=-5))
+    expiry = datetime(2026, 12, 19, 16, 0, tzinfo=new_york)
+    now = datetime(2026, 12, 19, 15, 0, tzinfo=timezone.utc)
+    assert greeks.years_to_expiry(expiry, now) == pytest.approx(6 * 3600 / greeks.SECONDS_PER_YEAR)

@@ -9,6 +9,7 @@ Units follow TWS: vega per 1 volatility point, theta per calendar day. Time is i
 """
 
 import math
+from collections.abc import Callable
 from dataclasses import dataclass
 from datetime import datetime
 from typing import Literal
@@ -67,9 +68,29 @@ def _cdf(x: float) -> float:
     return 0.5 * math.erfc(-x / math.sqrt(2.0))
 
 
-def _check(inp: OptionInputs, vol: float) -> None:
+def _check_right(inp: OptionInputs) -> None:
     if inp.right not in ("C", "P"):
         raise ValueError(f"right must be 'C' or 'P', got {inp.right!r}")
+
+
+def _non_finite(inp: OptionInputs, **extra: float) -> list[str]:
+    """Names of the numeric inputs that are NaN or infinite. `ib_async` sends NaN for no quote."""
+    values = {
+        **extra,
+        "underlying": inp.underlying,
+        "strike": inp.strike,
+        "years": inp.years,
+        "rate": inp.rate,
+        "dividend_yield": inp.dividend_yield,
+    }
+    return [name for name, value in values.items() if not math.isfinite(value)]
+
+
+def _check(inp: OptionInputs, vol: float) -> None:
+    _check_right(inp)
+    bad = _non_finite(inp, vol=vol)
+    if bad:
+        raise ValueError(f"inputs must be finite numbers, got non-finite {', '.join(bad)}")
     if inp.underlying <= 0 or inp.strike <= 0:
         raise ValueError("underlying and strike must be positive")
     if inp.years <= 0:
@@ -79,7 +100,11 @@ def _check(inp: OptionInputs, vol: float) -> None:
 
 
 def years_to_expiry(expiry: datetime, now: datetime) -> float:
-    """Calendar years from `now` to the expiry timestamp, over 365 days. Negative once past."""
+    """Calendar years from `now` to the expiry timestamp, over 365 days. Negative once past.
+
+    Pass timezone-aware datetimes for both. Mixing a naive and an aware value raises TypeError,
+    and two naive values in different zones give a silently wrong answer.
+    """
     return (expiry - now).total_seconds() / SECONDS_PER_YEAR
 
 
@@ -87,7 +112,7 @@ def black76(inp: OptionInputs, vol: float) -> OptionValue:
     """Black-76 price and Greeks for a European option on a futures price.
 
     Ignores early exercise, so the result is approximate for American futures options.
-    Raises ValueError on non-positive inputs.
+    Raises ValueError on a bad `right` or a non-finite, zero or negative input.
     """
     _check(inp, vol)
     fut, strike, years, rate = inp.underlying, inp.strike, inp.years, inp.rate
@@ -112,7 +137,8 @@ def black_scholes(inp: OptionInputs, vol: float) -> OptionValue:
     """Black-Scholes price and Greeks with a continuous dividend yield.
 
     Ignores early exercise, so the result is approximate for American stock options, which is
-    what listed stock options are. Raises ValueError on non-positive inputs.
+    what listed stock options are. Raises ValueError on a bad `right` or a non-finite, zero or
+    negative input.
     """
     _check(inp, vol)
     spot, strike, years, rate = inp.underlying, inp.strike, inp.years, inp.rate
@@ -137,6 +163,12 @@ def black_scholes(inp: OptionInputs, vol: float) -> OptionValue:
     return OptionValue(price, delta, gamma, theta / 365.0, vega / 100.0)
 
 
+_PRICERS: dict[str, Callable[[OptionInputs, float], OptionValue]] = {
+    "black76": black76,
+    "black_scholes": black_scholes,
+}
+
+
 def _price_bounds(model: Model, inp: OptionInputs) -> tuple[float, float]:
     """Discounted intrinsic value and the upper bound of a European option price."""
     disc = math.exp(-inp.rate * inp.years)
@@ -150,8 +182,13 @@ def _price_bounds(model: Model, inp: OptionInputs) -> tuple[float, float]:
     return max(discounted_strike - carried, 0.0), discounted_strike
 
 
+def _non_finite_reason(inp: OptionInputs, mid: float) -> str | None:
+    bad = _non_finite(inp, mid=mid)
+    return f"inputs must be finite numbers; missing or non-finite: {', '.join(bad)}" if bad else None
+
+
 def _reject_reason(model: Model, inp: OptionInputs, mid: float) -> str | None:
-    """Why no volatility can price this mid, from cheap checks, or None."""
+    """Why no volatility can price this mid, from cheap checks, or None. Inputs are finite."""
     if inp.years <= 0:
         return "option is at or past expiry"
     if min(inp.underlying, inp.strike, mid) <= 0:
@@ -168,16 +205,26 @@ def implied_greeks(model: Model, inp: OptionInputs, mid: float) -> ImpliedResult
     """Solve implied volatility from a mid price, then price and Greek the option.
 
     `model` is "black76" (`inp.underlying` is the futures price) or "black_scholes"
-    (`inp.underlying` is the spot; `inp.dividend_yield` applies). Never raises on a bad market:
-    it returns null `iv` and `value` with a `reason` in words when expiry has been reached, the
-    mid is at or under discounted intrinsic value or at or over the model's upper bound, or no
-    volatility between 0.01% and 1,000% prices it. The solve is a bisection on that bracket,
-    so it cannot diverge. Ignores early exercise; approximate for American options.
+    (`inp.underlying` is the spot; `inp.dividend_yield` applies). Never raises on bad market
+    data: it returns null `iv` and `value` with a `reason` in words when any number is NaN or
+    infinite (`ib_async` reports a missing quote as NaN), any price is zero or negative, expiry
+    has been reached, the mid is at or under discounted intrinsic value or at or over the
+    model's upper bound, or no volatility between 0.01% and 1,000% prices it. An unknown
+    `model` or a `right` other than "C" or "P" is a programming error and raises ValueError.
+
+    The solve is a bisection on that bracket, so it cannot diverge. Where the price barely
+    moves with volatility (vega near zero, such as deep in the money close to expiry or a very
+    high volatility over years), the repriced value still matches the mid but the reported IV
+    can sit anywhere in a wide flat range. Ignores early exercise; approximate for American
+    options.
     """
-    reason = _reject_reason(model, inp, mid)
+    if model not in _PRICERS:
+        raise ValueError(f"model must be 'black76' or 'black_scholes', got {model!r}")
+    _check_right(inp)
+    reason = _non_finite_reason(inp, mid) or _reject_reason(model, inp, mid)
     if reason is not None:
         return ImpliedResult(None, None, reason)
-    price_fn = black76 if model == "black76" else black_scholes
+    price_fn = _PRICERS[model]
     low, high = VOL_MIN, VOL_MAX
     if mid < price_fn(inp, low).price or mid > price_fn(inp, high).price:
         return ImpliedResult(None, None, "no volatility between 0.01% and 1,000% prices this mid")
