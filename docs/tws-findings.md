@@ -251,8 +251,12 @@ same string. Ours is null, with a `note`, only where it cannot equal IBKR's:
 - No expiration read is regular and the root has more than 12 futures months,
   so the first expiration of every month was not read.
 
-Taking the first regular among the nearest 12 months assumes no month past the
-twelfth lists an earlier regular expiry. That held on every root compared.
+When a root lists more than 12 futures months and a regular expiration was
+read, ours returns the first regular among the nearest 12. That assumes no
+unread month lists an earlier regular expiry. ZC shows a later future can list
+an earlier date (above); there the early month was within the 12, so the
+connector still matched. The fallback to the first expiration makes no such
+assumption: it needs every month read.
 
 ## Not checked yet
 
