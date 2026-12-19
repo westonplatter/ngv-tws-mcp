@@ -156,8 +156,9 @@ checked on paper until one is added.
 | Model Greeks on an option snapshot versus a short stream                        | Unchecked; settle in the `get_option_quotes` pass                                                     |
 | Snapshot behaviour when a market is fully closed                                | Seen 2026-12-19: futures close in 12 to 14 s or never; see [tws-findings.md](tws-findings.md)         |
 | `get_option_chain` in the regular session                                       | Owed: futures strike windows with ids and descriptions, today's expiry in the list                    |
-| `get_option_chain` roll window, and roots beyond the seven in tws-findings      | Unchecked                                                                                             |
-| `get_option_chain` `regular` beyond AAPL, NVDA, MES, ES, CL, ZN and GC          | Unproven: derived from class names and dates, not a TWS field; see tws-findings                       |
+| `get_option_chain` roll window, and roots beyond the nine in tws-findings       | Unchecked                                                                                             |
+| `get_option_chain` `regular` beyond the nine roots compared                     | Unproven (6E: no connector comparison; ZS, ZW unchecked); a rule, not a TWS field                     |
+| `get_option_chain` request count: ~20 a second                                  | Needs Weston's decision: AAPL 50 expiries takes 15 s; options in the PR                               |
 | black and isort disagree on import lines of 88 to 160 characters                | Worked around in two test files; repo config unchanged                                                |
 | `TWS_REQUEST_TIMEOUT` is not in the build brief's settings list                 | Added in code; brief not updated                                                                      |
 | `account.py` is a new module the build brief and `AGENTS.md` layout do not list | Added in code; brief and layout not updated                                                           |
