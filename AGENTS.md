@@ -82,4 +82,5 @@ cp -f ../tws-mcp/.env ../tws-mcp/.envrc ../tws-mcp/.mcp.json . 2>/dev/null
 
 ## Issues
 
-Beads (`bd`) tracks work across the ngv-\* repos. Run `bd prime` for the workflow.
+GitHub issues track work for this repo: `gh issue list`, `gh issue create`. Do not
+file tws-mcp work in Beads (`bd`), which the other ngv-\* repos use.
