@@ -159,10 +159,10 @@ per expiry.
 | `contracts[].strike` (string, no trailing zeros) | same                                                                                                                       | Same format. Checked per strike where TWS answered in time.                           |
 | `exchange`, `currency`, `current_exchange`       | same                                                                                                                       | Same. `current_exchange` was SMART, CME and NYMEX on both.                            |
 | `exchanges`                                      | none                                                                                                                       | Left out: TWS lists 22 venues for AAPL where the connector lists 2.                   |
-| `expirations[].regular`                          | same, DERIVED                                                                                                              | Not a TWS field: a rule, 139 of 139 rows from our code (four roots). See below.       |
+| `expirations[].regular`                          | same, DERIVED                                                                                                              | Not a TWS field: a rule, 213 of 213 rows from our code (seven roots). See below.      |
 | `call_description`, `put_description`            | same                                                                                                                       | Same text, 96 of 96. Null where unverified, with a `note`.                            |
 | `call_contract_id`, `put_contract_id` (number)   | same                                                                                                                       | Same ids, 96 of 96. Null where TWS was late or sent none.                             |
-| `expirations[].id`, `current_expiration`         | same                                                                                                                       | Same strings, 139 of 139 ids and 8 of 8 current. Null current with a month.           |
+| `expirations[].id`, `current_expiration`         | same                                                                                                                       | Same ids, 213 of 213. Current: 12 of 14 same, null where IBKR's is not regular.       |
 | `call_contract_id_ex`, `put_contract_id_ex`      | none                                                                                                                       | Left out (Weston, 2026-12-19).                                                        |
 | none                                             | `symbol`, `sec_type`, `note`; per row `days_to_expiry`, `multiplier`, `underlying`, `underlying_price`, `strikes_verified` | Ours on purpose: the brief asks for days to expiry, multiplier and the strike window. |
 
@@ -181,10 +181,10 @@ descriptions and 96 of 96 contract ids matched. The text, from TWS fields only:
 Contract ids are numbers, as in the connector. The tool docstring says they are
 for chaining tool calls and are not for display.
 
-**`regular` is DERIVED, not sourced from a TWS field** (built 2026-12-19, by
-Weston's decision: build it only if it matched every row). No TWS field says
-which expiration is the standard monthly. `is_regular` decides from the class
-name and the date only:
+**`regular` is DERIVED from exchange naming conventions, not sourced from a
+TWS field** (built 2026-12-19, by Weston's decision: build it only if it
+matched every row). No TWS field says which expiration is the standard monthly.
+`is_regular` decides from the class name and the date only:
 
 - A class whose name holds a digit is never regular.
 - Any other futures option class is regular.
@@ -193,30 +193,34 @@ name and the date only:
   dates. An exchange holiday moves the expiry a day earlier: AAPL's June 17, 2027.
 
 It rests on exchange class naming and the third-Friday convention, so roots not
-compared are unproven. Matched on 139 of 139 rows across AAPL, MES, ES and CL,
-from the tool's own output compared with the connector on 2026-12-19, with no
-mismatch. Before building, the same rule matched 312 of 312 connector rows
-across AAPL, NVDA, MES, ES, CL, GC and ZN.
+compared are unproven. On 2026-12-19, before building, the rule matched 312 of
+312 connector rows: AAPL 25, CL 105, ES 67, GC 51, MES 20, NVDA 28, ZN 16. The
+built tool's own output then matched 213 of 213 rows, with no mismatch: AAPL
+25, CL 31, ES 63, GC 30, MES 20, NVDA 28, ZN 16. Ours has fewer CL, ES and GC
+rows because it walks at most 12 futures months.
 
 **Expiration ids and `current_expiration`.** The connector's id is
 `<underlying conId>@<exchange>/<FOP or OPT>/<exchange>/<YYYYMMDD>/<class>/<regular 1 or 0>`.
 The underlying is the future, or stock, whose TWS chain lists that date and
 class, and both exchanges are the chain's. Ours matched character for
-character on 139 of 139 rows (AAPL 25, MES 20, ES 63, CL 31).
+character on 213 of 213 rows (counts above), on 2026-12-19. Ids hold the
+underlying's conId: internal identifiers for chaining tool calls, never for
+display, and never in a note.
 
-`current_expiration` is the first regular expiration, of any class, whatever
-the rows returned. With none regular (MES: every class name holds a digit), the
-connector gives the first expiration instead. The connector has no class
-filter, month or cap, so ours is picked from every listing read, past the
-`trading_class` filter and the `max_expiries` cut. It matched on 8 of 8 calls:
-the four roots plain, and each with a one-class filter and one expiry. It is
-null, with a `note`, when ours could differ:
+The connector's `current_expiration` is the first regular expiration, of any
+class, whatever the rows returned. The connector has no class filter, month or
+cap, so ours is picked from every listing read, past the `trading_class` filter
+and the `max_expiries` cut. Compared on 14 calls (the seven roots plain, and
+each with a one-class filter and one expiry), 12 were the same string. Ours is
+null, with a `note`, in these cases:
 
+- No expiration read is regular (MES: every class name holds a digit). The
+  connector then returns the first expiration, which is not regular; ours
+  never points at one that is not regular (Weston, 2026-12-19). These are the
+  2 of 14 that differ.
 - A `month` is given: only that future is read, and the connector's spans every
   month.
 - The walk stopped on a silent month.
-- No regular expiration turned up and some months went unread (the 12-month
-  walk cap).
 
 Taking the first regular among the nearest 12 months assumes no later month
 lists an earlier regular expiry. That held on every root compared.
@@ -225,7 +229,7 @@ lists an earlier regular expiry. That held on every root compared.
 
 - The roll window: a front future's chain in its last days, and today's
   expiry in the list.
-- Option chains for roots other than MES, CL, ES and AAPL.
+- Option chains for roots other than AAPL, NVDA, MES, ES, CL, ZN and GC.
 - Futures option contract ids and descriptions from the tool itself, which
   needs a futures price (an open market). The connector comparison above used
   the same TWS fields.

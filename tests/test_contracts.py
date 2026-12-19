@@ -192,7 +192,7 @@ async def test_option_chain_expiry_cap_keeps_the_nearest(fake: FakeIB) -> None:
     out = await contracts.option_chains(fake, "MES", max_expiries=2)
     assert [r["date"] for r in out["expirations"]] == ["20261211", "20261214"]
     assert len(fake.chain_requests) == 2  # every month is read before the cut
-    assert "note" not in out  # every row is a single-expiry class from the priced front month
+    assert out["note"].startswith("current_expiration is null")  # the only note: every row is a single-expiry class from the priced front month
 
 
 async def test_option_chain_class_filter(fake: FakeIB) -> None:
@@ -311,8 +311,6 @@ async def test_option_chain_expiration_ids(fake: FakeIB) -> None:
         ("AAPL", {"max_expiries": 1}, "345678901@SMART/OPT/SMART/20261218/AAPL/1"),  # outside the rows returned
         ("CL", {}, "400000007@NYMEX/FOP/NYMEX/20270114/LO/1"),
         ("CL", {"trading_class": "LO2"}, "400000007@NYMEX/FOP/NYMEX/20270114/LO/1"),  # IBKR has no class filter
-        ("MES", {}, "400000002@CME/FOP/CME/20261211/MS2E/0"),  # none regular: the first expiration, as IBKR does
-        ("MES", {"trading_class": "MS4E"}, "400000002@CME/FOP/CME/20261211/MS2E/0"),
     ],
 )
 async def test_option_chain_current_expiration(fake: FakeIB, symbol: str, kwargs: dict[str, Any], current: str) -> None:
@@ -320,12 +318,19 @@ async def test_option_chain_current_expiration(fake: FakeIB, symbol: str, kwargs
     assert out["current_expiration"] == current and "current_expiration" not in out.get("note", "")
 
 
+@pytest.mark.parametrize("kwargs", [{}, {"trading_class": "MS4E"}])
+async def test_option_chain_current_expiration_null_when_none_is_regular(fake: FakeIB, kwargs: dict[str, Any]) -> None:
+    out = await contracts.option_chains(fake, "MES", **kwargs)  # IBKR gives the first expiration (MS2E), which is not regular
+    assert not any(r["regular"] for r in out["expirations"])
+    assert out["current_expiration"] is None and "no expiration read is regular" in out["note"]
+
+
 async def test_option_chain_current_expiration_null_when_months_are_missing(fake: FakeIB) -> None:
     out = await contracts.option_chains(fake, "CL", month="H7")  # IBKR's spans every month; one was read
     assert out["current_expiration"] is None and "current_expiration is null" in out["note"] and "only the chosen month" in out["note"]
     fake.silent_chains.add(400000003)  # MESH7: the walk stops, and MESZ6 lists no regular expiration
     out = await contracts.option_chains(fake, "MES", budget=0.5)
-    assert out["current_expiration"] is None and "current_expiration is null" in out["note"]
+    assert out["current_expiration"] is None and "the walk stopped." in out["note"]
 
 
 async def test_option_chain_future_ids_and_descriptions(fake: FakeIB) -> None:

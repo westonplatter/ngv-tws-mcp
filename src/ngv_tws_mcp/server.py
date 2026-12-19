@@ -111,8 +111,9 @@ async def get_option_chain(
     and regular; current_expiration; exchange, currency, and contracts rows with strike as a string,
     call_contract_id, call_description, put_contract_id and put_description). regular (the standard
     monthly) is derived from the class name and date, as no TWS field carries it. current_expiration is
-    the first regular expiration of any class, else the first expiration, even outside the rows returned;
-    it is null, with a note, when the months read cannot settle it (a month given, or a stopped walk).
+    the first regular expiration of any class, even outside the rows returned, and never one that is not
+    regular; it is null, with a note, when no expiration read is regular or the months read cannot settle
+    it (a month given, or a stopped walk).
     Ours on top: days_to_expiry, multiplier, underlying, underlying_price (last, else mid, else close)
     and strikes_verified.
 
