@@ -123,7 +123,7 @@ In the brief's build order.
 | Futures table (31 roots, 6 aliases)         | Done, verified on paper                                                                                                                              |
 | Request timeout and readable tool errors    | Done                                                                                                                                                 |
 | Fake TWS                                    | Contracts, tickers, account summary, account updates (one stream at a time, row by row) and a hanging request; no positions or options yet           |
-| `greeks.py` (Black-76, Black-Scholes, risk) | Pricing half and implied-vol solve done ([#PR](https://github.com/westonplatter/ngv-tws-mcp/pull/PR)); `position_greeks` and `book_risk` not started |
+| `greeks.py` (Black-76, Black-Scholes, risk) | Pricing half and implied-vol solve done ([#23](https://github.com/westonplatter/ngv-tws-mcp/pull/23)); `position_greeks` and `book_risk` not started |
 | README setup and smoke-test output          | Not started                                                                                                                                          |
 
 ## Smoke test on paper TWS
