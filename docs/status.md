@@ -115,16 +115,16 @@ In the brief's build order.
 
 ## Supporting pieces
 
-| Piece                                       | State                                                                                                                                      |
-| ------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------ |
-| Read-only lock, layers 2 and 3, five tests  | Done                                                                                                                                       |
-| TWS "Read-Only API" (layer 1) on paper      | Confirmed ticked 2026-12-09 by error 321 on an open-orders read                                                                            |
-| Settings from `TWS_*` variables             | Done                                                                                                                                       |
-| Futures table (31 roots, 6 aliases)         | Done, verified on paper                                                                                                                    |
-| Request timeout and readable tool errors    | Done                                                                                                                                       |
-| Fake TWS                                    | Contracts, tickers, account summary, account updates (one stream at a time, row by row) and a hanging request; no positions or options yet |
-| `greeks.py` (Black-76, Black-Scholes, risk) | Not started                                                                                                                                |
-| README setup and smoke-test output          | Not started                                                                                                                                |
+| Piece                                       | State                                                                                                                                                |
+| ------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Read-only lock, layers 2 and 3, five tests  | Done                                                                                                                                                 |
+| TWS "Read-Only API" (layer 1) on paper      | Confirmed ticked 2026-12-09 by error 321 on an open-orders read                                                                                      |
+| Settings from `TWS_*` variables             | Done                                                                                                                                                 |
+| Futures table (31 roots, 6 aliases)         | Done, verified on paper                                                                                                                              |
+| Request timeout and readable tool errors    | Done                                                                                                                                                 |
+| Fake TWS                                    | Contracts, tickers, account summary, account updates (one stream at a time, row by row) and a hanging request; no positions or options yet           |
+| `greeks.py` (Black-76, Black-Scholes, risk) | Pricing half and implied-vol solve done ([#PR](https://github.com/westonplatter/ngv-tws-mcp/pull/PR)); `position_greeks` and `book_risk` not started |
+| README setup and smoke-test output          | Not started                                                                                                                                          |
 
 ## Smoke test on paper TWS
 
@@ -160,3 +160,4 @@ checked on paper until one is added.
 | `get_account_balances` on a live trading account                                | Unchecked; confirm account updates answer the same way                                                |
 | `get_account_balances` with a second currency, and with several accounts        | Unchecked; several accounts fail safe in the fake, not on TWS; see [tws-findings.md](tws-findings.md) |
 | `settled_cash` matches IBKR's connector on one comparison only                  | Recheck with a trade settling on paper, on a weekday                                                  |
+| Computed Greeks: early exercise, dividends, TWS's own rate                      | Unverified; yield defaults to 0; TWS comparison waits for `get_option_quotes`                         |
