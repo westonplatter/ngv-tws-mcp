@@ -356,9 +356,10 @@ def _current_expiration(every: list[_Listing], nearest_read: bool, all_read: boo
 
     The connector picks it from every class and every futures month, whatever the filters, in its own order
     (_order), so every holds all the listings read, of any class. The first regular one needs the nearest
-    months read without a gap (nearest_read); it assumes no month past the walk lists an earlier regular
-    expiry (see docs/tws-findings.md). With none regular, the first expiration counts only when every month
-    was read (all_read). Otherwise None.
+    months read without a gap (nearest_read). When more months are listed than walked, it rests on the
+    assumption that no unread month lists an earlier regular expiry; ZC shows a later future can list an
+    earlier date, so this can be wrong (see docs/tws-findings.md). The fallback makes no such assumption:
+    with none regular, the first expiration counts only when every month was read (all_read). Otherwise None.
     """
     if not nearest_read or not every:
         return None
@@ -627,8 +628,8 @@ def _current_note(month: str | None, stopped: str | None) -> str:
     if stopped:
         return "current_expiration is null: IBKR picks it across every futures month, and the walk stopped."
     return (
-        f"current_expiration is null: no expiration read is regular, and IBKR then gives the first expiration of every futures month, "
-        f"where only the nearest {MAX_FUTURES_WALKED} were read."
+        f"current_expiration is null: no expiration read is regular, and IBKR picks it across every futures month, "
+        f"and more than {MAX_FUTURES_WALKED} months are listed."
     )
 
 

@@ -326,7 +326,14 @@ async def test_option_chain_current_expiration(fake: FakeIB, symbol: str, kwargs
 async def test_option_chain_current_expiration_null_when_none_is_regular_past_the_walk(fake: FakeIB, monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setattr(contracts, "MAX_FUTURES_WALKED", 1)  # MESH7 is not read: IBKR's first expiration could be on it
     out = await contracts.option_chains(fake, "MES")
-    assert out["current_expiration"] is None and "no expiration read is regular" in out["note"] and "only the nearest 1 were read" in out["note"]
+    assert out["current_expiration"] is None and "no expiration read is regular" in out["note"] and "more than 1 months are listed" in out["note"]
+
+
+async def test_option_chain_current_expiration_past_the_walk_rests_on_the_nearest_months(fake: FakeIB, monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(contracts, "MAX_FUTURES_WALKED", 1)  # only ZCH7 is read; a regular one there is returned
+    out = await contracts.option_chains(fake, "ZC")
+    # IBKR's is OCD on ZCZ7, the unread later future: the assumption the docstring and docs record, shown wrong here
+    assert out["current_expiration"] == f"{fake_ib.ZCH7}@CBOT/FOP/CBOT/20261224/OZC/1" and "current_expiration" not in out.get("note", "")
 
 
 async def test_option_chain_current_expiration_null_when_months_are_missing(fake: FakeIB) -> None:
