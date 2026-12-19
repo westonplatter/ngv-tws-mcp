@@ -88,13 +88,13 @@ Tool names are fixed; do not rename them. Each tool returns JSON (a dict or list
 | `get_account_balances` | same | `account`? | cash, settled cash, accrued interest, per currency | `accountValues` or `accountSummaryAsync` by currency |
 | `search_contracts` | same | `symbol`, `sec_type`?, `exchange`? | matches; for a futures root, every unexpired month with local symbol, month, last trade date, multiplier, conId | `reqContractDetailsAsync` |
 | `get_price_snapshot` | same | `symbol`, `sec_type`?, `month`? | bid, ask, mid, last, close, change, volume, `data` live or delayed | `reqTickersAsync` |
-| `get_price_history` | same | `symbol`, `month`?, `duration`, `bar_size`, `what` (TRADES, MIDPOINT, OPTION_IMPLIED_VOLATILITY) | OHLCV bars, or IV bars | `reqHistoricalDataAsync` |
+| `get_price_history` | same | `symbol`, `step`?, `period`? or `step_count`?, `outside_rth`?, `security_type`?, `month`?, `exchange`?, `what`? (TRADES, MIDPOINT, OPTION_IMPLIED_VOLATILITY) | OHLCV bars, or IV bars | `reqHistoricalDataAsync` |
 | `get_account_positions` | same | `symbol`? | per position: contract, quantity, average cost, market price and value, unrealized P&L, contract Greeks, position Greeks | `positions`, `portfolio`, plus option tickers |
 | `get_option_chain` | new | `symbol`, `month`?, `trading_class`?, `max_expiries`?, `strikes_around_atm`? | expirations by trading class with days to expiry, strikes near the money, multiplier | `reqSecDefOptParamsAsync`, one underlying ticker |
 | `get_option_quotes` | new | `symbol`, `expiry`, `strikes`, `right` (C, P or both), `month`?, `trading_class`? | per contract: bid, ask, mid, last, IV, delta, gamma, theta, vega, underlying price, Greeks source | `qualifyContractsAsync`, option tickers |
 | `get_portfolio_risk` | new | none | net delta, gamma, theta, vega per underlying and in total, in contracts and in dollars | positions plus option tickers, then `greeks.book_risk` |
 
-A `?` marks an optional argument. Defaults: `sec_type` auto-detected, `month` front, `max_expiries` 6, `strikes_around_atm` 10 each side, `right` both, `duration` "1 M", `bar_size` "1 day", `what` TRADES.
+A `?` marks an optional argument. Defaults: `sec_type` auto-detected, `month` front, `max_expiries` 6, `strikes_around_atm` 10 each side, `right` both, `step` ONE_DAY, `period` ONE_MONTH, `outside_rth` false, `what` TRADES. `step`, `period`, `step_count` and `outside_rth` take the hosted IBKR connector's names and values (Weston, 2026-12-19).
 
 ## Read-only lock
 
