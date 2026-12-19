@@ -111,6 +111,9 @@ async def get_price_history(  # noqa: PLR0913 - IBKR's inputs plus ours
 ) -> dict[str, Any]:
     """Historical OHLCV bars for one future, stock, ETF or index, oldest first, or implied-volatility bars.
 
+    Historical data fetches are for basic analysis, not historical backfills: Interactive Brokers is
+    not a data vendor, so ask only for the bars the analysis needs.
+
     step, period, step_count and outside_rth have the hosted IBKR connector's names and values.
     Give period or step_count, not both; with neither, period is ONE_MONTH. At most 1,000 bars.
     Bar time is an ISO date for daily bars and longer (a weekly or monthly bar carries its last
