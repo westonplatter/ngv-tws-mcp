@@ -5,7 +5,7 @@ the same commit as each pass. What paper TWS actually returned is recorded in
 [tws-findings.md](tws-findings.md); the plan is the
 [build brief](specs/ngv-tws-mcp-build-brief.md).
 
-**Last updated 2026-12-19: 5 of 10 tools done.**
+**Last updated 2026-12-19: 7 of 10 tools done.**
 
 ## The loop
 
@@ -43,11 +43,11 @@ and nothing is coded before the first one returns.
 Run the options probe twice: once in the regular session and once with the
 market closed, because the Greeks fallback matters most when TWS sends none.
 
-| Pass                   | Probe command                            | Must settle                                                                  |
-| ---------------------- | ---------------------------------------- | ---------------------------------------------------------------------------- |
-| `get_account_balances` | `raw balances`                           | Done 2026-12-19, from a session on the Mac                                   |
-| `get_price_history`    | `raw history`                            | Bar counts and timing; whether IV bars exist for a future as well as a stock |
-| Option tools           | `raw options` (default MES, CL and AAPL) | The list under "Options pass" below                                          |
+| Pass                   | Probe command                                  | Must settle                                |
+| ---------------------- | ---------------------------------------------- | ------------------------------------------ |
+| `get_account_balances` | `raw balances`                                 | Done 2026-12-19, from a session on the Mac |
+| `get_price_history`    | `raw history`, `history_edges`, `history_ibkr` | Done 2026-12-19, from a session on the Mac |
+| Option tools           | `raw options` (default MES, CL and AAPL)       | The list under "Options pass" below        |
 
 ## Options pass
 
@@ -107,7 +107,7 @@ In the brief's build order.
 | `get_price_snapshot`    | yes    | yes   | yes    | yes     | [#6](https://github.com/westonplatter/ngv-tws-mcp/pull/6)   | Probed in the evening session only                    |
 | `get_account_summary`   | yes    | yes   | yes    | yes     | [#7](https://github.com/westonplatter/ngv-tws-mcp/pull/7)   | Realized and unrealized P&L come from the ledger rows |
 | `get_account_balances`  | yes    | yes   | yes    | yes     | [#20](https://github.com/westonplatter/ngv-tws-mcp/pull/20) | Reads account updates; fields match IBKR's tool       |
-| `get_price_history`     | no     | no    | no     | no      |                                                             | Next                                                  |
+| `get_price_history`     | yes    | yes   | yes    | yes     | [#24](https://github.com/westonplatter/ngv-tws-mcp/pull/24) | IBKR's inputs; not compared with the connector        |
 | `get_option_chain`      | yes    | yes   | yes    | partly  | [#25](https://github.com/westonplatter/ngv-tws-mcp/pull/25) | Via MCP: AAPL strikes, ids; futures had no price yet  |
 | `get_option_quotes`     | no     | no    | no     | no      |                                                             | Settles whether Greeks arrive on a snapshot           |
 | `get_account_positions` | partly | no    | no     | no      |                                                             | Needs `greeks.py`. The positions request answers      |
@@ -167,3 +167,5 @@ checked on paper until one is added.
 | `get_account_balances` with a second currency, and with several accounts        | Unchecked; several accounts fail safe in the fake, not on TWS; see [tws-findings.md](tws-findings.md) |
 | `settled_cash` matches IBKR's connector on one comparison only                  | Recheck with a trade settling on paper, on a weekday                                                  |
 | Computed Greeks: early exercise, dividends, TWS's own rate                      | Unverified; yield defaults to 0; TWS comparison waits for `get_option_quotes`                         |
+| `get_price_history` not compared with the connector                             | Its market data refused every call on 2026-12-19; compare bar field names and values when it answers  |
+| `get_price_history` pacing limits and delayed-history lag                       | Unseen; the lag needs an open market. See [tws-findings.md](tws-findings.md)                          |

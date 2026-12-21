@@ -139,3 +139,44 @@ async def test_get_option_chain_price_wait_fits_the_request_timeout(wired: FakeI
 async def test_get_option_chain_is_registered_read_only() -> None:
     tools = {t.name: t for t in await server.mcp.list_tools()}
     assert tools["get_option_chain"].annotations is not None and tools["get_option_chain"].annotations.read_only_hint is True
+
+
+async def test_get_price_history_defaults(wired: FakeIB) -> None:
+    is_error, out = await call("get_price_history", {"symbol": "MES"})
+    assert not is_error
+    assert out["local_symbol"] == "MESZ6" and out["step"] == "ONE_DAY" and out["period"] == "ONE_MONTH" and out["count"] == 25
+    assert wired.history_asks == [("MESZ6", "1 M", "1 day", "TRADES", True, False)]
+
+
+async def test_get_price_history_ibkr_inputs(wired: FakeIB) -> None:
+    args = {"symbol": "SPX", "security_type": "IND", "step": "ONE_HOUR", "step_count": 5, "outside_rth": True}
+    is_error, out = await call("get_price_history", args)
+    assert not is_error and out["count"] == 5 and out["bars"][0]["time"].endswith("+00:00")
+    assert wired.history_asks == [("SPX", "18000 S", "1 hour", "TRADES", False, False)]
+
+
+async def test_get_price_history_bad_what_names_the_three(wired: FakeIB) -> None:
+    is_error, text = await call("get_price_history", {"symbol": "AAPL", "what": "BID"})
+    assert is_error and all(name in text for name in ("TRADES", "MIDPOINT", "OPTION_IMPLIED_VOLATILITY"))
+    assert wired.history_asks == []
+
+
+async def test_get_price_history_period_and_step_count_is_readable(wired: FakeIB) -> None:
+    is_error, text = await call("get_price_history", {"symbol": "AAPL", "period": "ONE_WEEK", "step_count": 3})
+    assert is_error and "exactly one of period and step_count" in text
+
+
+async def test_get_price_history_unknown_month_is_readable(wired: FakeIB) -> None:
+    is_error, text = await call("get_price_history", {"symbol": "MES", "month": "Z9"})
+    assert is_error and "MES has no contract for Z9" in text
+
+
+async def test_get_price_history_tws_refusal_is_readable(wired: FakeIB) -> None:
+    is_error, text = await call("get_price_history", {"symbol": "SPX", "security_type": "IND", "what": "MIDPOINT"})
+    assert is_error and "TWS error 162" in text
+
+
+async def test_get_price_history_times_out_readably(wired: FakeIB) -> None:
+    wired.hang.add("reqHistoricalDataAsync")
+    is_error, text = await call("get_price_history", {"symbol": "AAPL"})
+    assert is_error and "did not answer the price history request within 0.05 seconds" in text

@@ -62,7 +62,7 @@ rows marked Compared have been read and compared; treat the rest as leads.
 | `search_contracts`      | `search_contracts`, perhaps `search_futures` too   | Built, not compared   |
 | `get_price_snapshot`    | `get_price_snapshot`                               | Built, not compared   |
 | `get_connection_status` | None seen                                          | Ours alone            |
-| `get_price_history`     | `get_price_history`                                | Not built             |
+| `get_price_history`     | `get_price_history`                                | Built, not compared   |
 | `get_option_chain`      | `get_option_parameters` plus `get_option_data`     | Compared              |
 | `get_option_quotes`     | `get_price_snapshot` on option contracts           | Not built; ask Weston |
 | `get_account_positions` | `get_account_positions`                            | Not built             |
