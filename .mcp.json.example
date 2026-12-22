@@ -2,7 +2,12 @@
   "mcpServers": {
     "ngv-tws-mcp": {
       "command": "uv",
-      "args": ["--directory", "/absolute/path/to/tws-mcp", "run", "ngv-tws-mcp"],
+      "args": [
+        "--directory",
+        "/absolute/path/to/tws-mcp",
+        "run",
+        "ngv-tws-mcp"
+      ],
       "env": {
         "TWS_PORT": "7497"
       }

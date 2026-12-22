@@ -40,11 +40,17 @@ uv run pytest    # run the tests; no TWS needed
 | Purpose             | Command                                              |
 | ------------------- | ---------------------------------------------------- |
 | Lint / format check | `task lint`                                          |
+| All linters         | `task lint-all`                                      |
+| Security scans      | `task security`                                      |
 | Format              | `task fmt`                                           |
 | Import check        | `uv run python scripts/check.py`                     |
 | IBKR data scan      | `uv run python scripts/ibkr_sensitive_data_check.py` |
 
-To enable the pre-commit hooks once per clone: `trunk git-hooks sync`.
+Tool versions are pinned in `mise.toml`. Install [mise](https://mise.jdx.dev), then run
+`mise trust && mise install`. Tasks call the tools by name, so activate mise in your
+shell or prefix commands with `mise exec --`.
+
+To enable the git hooks once per clone: `task hooks`.
 
 The image above is generated. To change it, edit the content tables in
 `scripts/capability_map_svg.py` and run `uv run python scripts/capability_map_svg.py`.

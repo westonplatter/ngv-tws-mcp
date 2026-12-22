@@ -1,0 +1,4 @@
+MD013: false # line length
+MD033: false # inline HTML: the README <picture>
+MD036: false # bold lead-ins in the specs
+MD041: false # CLAUDE.md opens with @AGENTS.md
