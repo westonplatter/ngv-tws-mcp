@@ -134,8 +134,8 @@ From the build brief. Tick a line when it has been run on paper.
 - [x] 2. `search_contracts` for `MES` lists at least two months.
 - [x] 3. `get_price_snapshot` for `MES` and for `AAPL` returns a price and the right live or delayed label.
 - [ ] 4. `get_option_chain` for `MES` and for `AAPL` returns expirations and strikes. 2026-12-19 (Saturday), through MCP on
-     paper: AAPL returned expirations and strikes; MES, CL and ES returned expirations but no strike window, because TWS
-     sent no futures price within the wait. Not ticked: rerun in the regular session.
+      paper: AAPL returned expirations and strikes; MES, CL and ES returned expirations but no strike window, because TWS
+      sent no futures price within the wait. Not ticked: rerun in the regular session.
 - [ ] 5. `get_option_quotes` for three strikes returns Greeks and a `greeks_source`.
 - [ ] 6. `get_account_positions` and `get_portfolio_risk` run with and without open positions.
 - [ ] 7. With TWS "Read-Only API" unchecked, still confirm no tool can send an order (the code lock).

@@ -173,7 +173,7 @@ def _as_float(value: str) -> float | None:
 def details_to_dict(d: ContractDetails) -> dict[str, Any]:
     """One contract as JSON. multiplier is null when TWS gives none (stocks)."""
     c = d.contract
-    assert c is not None
+    assert c is not None  # nosec B101 — narrows the type for TWS details, which always carry a contract
     return {
         "symbol": c.symbol,
         "local_symbol": c.localSymbol,

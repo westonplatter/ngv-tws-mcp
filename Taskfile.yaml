@@ -21,10 +21,33 @@ tasks:
       - uv run ruff format --check src tests scripts
 
   fmt:
-    desc: Apply Ruff fixes and formatting
+    desc: Apply Ruff fixes, then Ruff, prettier and taplo formatting
     cmds:
       - uv run ruff check --fix src tests scripts
       - uv run ruff format src tests scripts
+      - prettier --write .
+      - taplo fmt pyproject.toml mise.toml
+
+  lint-all:
+    desc: Every linter and format check (needs the mise tools)
+    cmds:
+      - task: lint
+      - actionlint
+      - markdownlint .
+      - prettier --check .
+      - taplo fmt --check pyproject.toml mise.toml
+      - yamllint .
+
+  security:
+    desc: Security scans of the code, git history and locked dependencies (needs the mise tools)
+    cmds:
+      - bandit -q -r src scripts
+      - trufflehog git file://$PWD --results=verified,unknown --no-update --fail
+      - osv-scanner scan source --lockfile uv.lock
+
+  hooks:
+    desc: Enable the tracked git hooks (once per clone, covers every worktree)
+    cmd: git config core.hooksPath .githooks
 
   check:
     desc: Import every module in the package (or the ones named after --)

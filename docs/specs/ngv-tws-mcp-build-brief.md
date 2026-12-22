@@ -17,15 +17,15 @@ Weston has not yet answered four open questions at the end of the spec: what "M"
 
 ## Environment and stack
 
-| Piece | Choice | Note |
-| --- | --- | --- |
-| Language | Python 3.11 or newer | Tested here on 3.13 |
-| TWS client | `ib_async` 3.x | Successor to `ib_insync`; async API |
-| MCP SDK | `mcp` 2.x | `FastMCP` was renamed: `from mcp.server.mcpserver import MCPServer`. Code written for 1.x (`mcp.server.fastmcp`) will not import |
-| Transport | stdio | `server.run("stdio")`; no network port |
-| Packaging | `uv` and `hatchling` | Entry point `ngv-tws-mcp = ngv_tws_mcp.server:main` |
-| Tests | `pytest` and `pytest-asyncio` | `asyncio_mode = "auto"` |
-| TWS | Desktop app or IB Gateway, logged in, API sockets on | Paper 7497, live 7496, Gateway 4002 and 4001 |
+| Piece      | Choice                                               | Note                                                                                                                             |
+| ---------- | ---------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------- |
+| Language   | Python 3.11 or newer                                 | Tested here on 3.13                                                                                                              |
+| TWS client | `ib_async` 3.x                                       | Successor to `ib_insync`; async API                                                                                              |
+| MCP SDK    | `mcp` 2.x                                            | `FastMCP` was renamed: `from mcp.server.mcpserver import MCPServer`. Code written for 1.x (`mcp.server.fastmcp`) will not import |
+| Transport  | stdio                                                | `server.run("stdio")`; no network port                                                                                           |
+| Packaging  | `uv` and `hatchling`                                 | Entry point `ngv-tws-mcp = ngv_tws_mcp.server:main`                                                                              |
+| Tests      | `pytest` and `pytest-asyncio`                        | `asyncio_mode = "auto"`                                                                                                          |
+| TWS        | Desktop app or IB Gateway, logged in, API sockets on | Paper 7497, live 7496, Gateway 4002 and 4001                                                                                     |
 
 **Starting point.** A first draft is in `/mnt/project-files/ngv-tws-mcp/`: `pyproject.toml`, `config.py`, `connection.py` and `contracts.py`. It has not been run or tested. Use it, fix it, and rename the package to `ngv_tws_mcp` and the project to `ngv-tws-mcp`. Its `connection.py` already has the read-only lock; keep that design.
 
@@ -56,14 +56,14 @@ ngv-tws-mcp/
 
 Each module owns one concern. `server.py` holds no logic beyond argument handling and calling these.
 
-| Module | Owns | Key functions |
-| --- | --- | --- |
-| `config.py` | `Settings`, read from `TWS_HOST`, `TWS_PORT`, `TWS_CLIENT_ID`, `TWS_MARKET_DATA_TYPE`, `TWS_SNAPSHOT_TIMEOUT`, `TWS_CONNECT_TIMEOUT`, `TWS_ACCOUNT` | `Settings.from_env()` |
-| `connection.py` | One shared `IB` session, connected on first use, reconnected if dropped; the order lock | `Connection.get()`, `make_read_only()` |
-| `contracts.py` | Root-to-exchange table, aliases (6E to EUR), month parsing (`202603`, `H6`, `Mar26`, `front`), resolving futures, stocks, indexes and option contracts | `list_futures`, `resolve_future`, `resolve_underlying`, `option_chains`, `option_for` |
-| `marketdata.py` | Turning a TWS ticker into clean JSON: bid, ask, mid, last, close, volume, IV, Greeks, and a `data` field saying live or delayed | `get_ticker`, `get_tickers`, `ticker_to_dict` |
-| `greeks.py` | Local fallback Greeks and the position and book maths | `black76`, `black_scholes`, `position_greeks`, `book_risk` |
-| `server.py` | The ten tool functions and `main()` | one function per tool |
+| Module          | Owns                                                                                                                                                   | Key functions                                                                         |
+| --------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------ | ------------------------------------------------------------------------------------- |
+| `config.py`     | `Settings`, read from `TWS_HOST`, `TWS_PORT`, `TWS_CLIENT_ID`, `TWS_MARKET_DATA_TYPE`, `TWS_SNAPSHOT_TIMEOUT`, `TWS_CONNECT_TIMEOUT`, `TWS_ACCOUNT`    | `Settings.from_env()`                                                                 |
+| `connection.py` | One shared `IB` session, connected on first use, reconnected if dropped; the order lock                                                                | `Connection.get()`, `make_read_only()`                                                |
+| `contracts.py`  | Root-to-exchange table, aliases (6E to EUR), month parsing (`202603`, `H6`, `Mar26`, `front`), resolving futures, stocks, indexes and option contracts | `list_futures`, `resolve_future`, `resolve_underlying`, `option_chains`, `option_for` |
+| `marketdata.py` | Turning a TWS ticker into clean JSON: bid, ask, mid, last, close, volume, IV, Greeks, and a `data` field saying live or delayed                        | `get_ticker`, `get_tickers`, `ticker_to_dict`                                         |
+| `greeks.py`     | Local fallback Greeks and the position and book maths                                                                                                  | `black76`, `black_scholes`, `position_greeks`, `book_risk`                            |
+| `server.py`     | The ten tool functions and `main()`                                                                                                                    | one function per tool                                                                 |
 
 **Behaviours the contracts code must get right**
 
@@ -81,18 +81,18 @@ Each module owns one concern. `server.py` holds no logic beyond argument handlin
 
 Tool names are fixed; do not rename them. Each tool returns JSON (a dict or list) with numbers as numbers, never formatted strings, and has a docstring Claude can read: one sentence on what it does, one per argument. Mark every tool read-only with `ToolAnnotations(readOnlyHint=True)`. IBKR's other tools (`get_orders`, `get_trades`, `get_portfolio_allocation`, `get_order_instructions`) are not in v1.
 
-| Tool | IBKR name | Inputs | Returns | TWS calls behind it |
-| --- | --- | --- | --- | --- |
-| `get_connection_status` | new | none | host, port, connected, account ids, market data mode | `isConnected`, `managedAccounts` |
-| `get_account_summary` | same | `account`? | NetLiquidation, InitMarginReq, MaintMarginReq, ExcessLiquidity, AvailableFunds, BuyingPower, UnrealizedPnL, RealizedPnL | `accountSummaryAsync` |
-| `get_account_balances` | same | `account`? | cash, settled cash, accrued interest, per currency | `accountValues` or `accountSummaryAsync` by currency |
-| `search_contracts` | same | `symbol`, `sec_type`?, `exchange`? | matches; for a futures root, every unexpired month with local symbol, month, last trade date, multiplier, conId | `reqContractDetailsAsync` |
-| `get_price_snapshot` | same | `symbol`, `sec_type`?, `month`? | bid, ask, mid, last, close, change, volume, `data` live or delayed | `reqTickersAsync` |
-| `get_price_history` | same | `symbol`, `step`?, `period`? or `step_count`?, `outside_rth`?, `security_type`?, `month`?, `exchange`?, `what`? (TRADES, MIDPOINT, OPTION_IMPLIED_VOLATILITY) | OHLCV bars, or IV bars | `reqHistoricalDataAsync` |
-| `get_account_positions` | same | `symbol`? | per position: contract, quantity, average cost, market price and value, unrealized P&L, contract Greeks, position Greeks | `positions`, `portfolio`, plus option tickers |
-| `get_option_chain` | new | `symbol`, `month`?, `trading_class`?, `max_expiries`?, `strikes_around_atm`? | expirations by trading class with days to expiry, strikes near the money, multiplier | `reqSecDefOptParamsAsync`, one underlying ticker |
-| `get_option_quotes` | new | `symbol`, `expiry`, `strikes`, `right` (C, P or both), `month`?, `trading_class`? | per contract: bid, ask, mid, last, IV, delta, gamma, theta, vega, underlying price, Greeks source | `qualifyContractsAsync`, option tickers |
-| `get_portfolio_risk` | new | none | net delta, gamma, theta, vega per underlying and in total, in contracts and in dollars | positions plus option tickers, then `greeks.book_risk` |
+| Tool                    | IBKR name | Inputs                                                                                                                                                        | Returns                                                                                                                  | TWS calls behind it                                    |
+| ----------------------- | --------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------ | ------------------------------------------------------ |
+| `get_connection_status` | new       | none                                                                                                                                                          | host, port, connected, account ids, market data mode                                                                     | `isConnected`, `managedAccounts`                       |
+| `get_account_summary`   | same      | `account`?                                                                                                                                                    | NetLiquidation, InitMarginReq, MaintMarginReq, ExcessLiquidity, AvailableFunds, BuyingPower, UnrealizedPnL, RealizedPnL  | `accountSummaryAsync`                                  |
+| `get_account_balances`  | same      | `account`?                                                                                                                                                    | cash, settled cash, accrued interest, per currency                                                                       | `accountValues` or `accountSummaryAsync` by currency   |
+| `search_contracts`      | same      | `symbol`, `sec_type`?, `exchange`?                                                                                                                            | matches; for a futures root, every unexpired month with local symbol, month, last trade date, multiplier, conId          | `reqContractDetailsAsync`                              |
+| `get_price_snapshot`    | same      | `symbol`, `sec_type`?, `month`?                                                                                                                               | bid, ask, mid, last, close, change, volume, `data` live or delayed                                                       | `reqTickersAsync`                                      |
+| `get_price_history`     | same      | `symbol`, `step`?, `period`? or `step_count`?, `outside_rth`?, `security_type`?, `month`?, `exchange`?, `what`? (TRADES, MIDPOINT, OPTION_IMPLIED_VOLATILITY) | OHLCV bars, or IV bars                                                                                                   | `reqHistoricalDataAsync`                               |
+| `get_account_positions` | same      | `symbol`?                                                                                                                                                     | per position: contract, quantity, average cost, market price and value, unrealized P&L, contract Greeks, position Greeks | `positions`, `portfolio`, plus option tickers          |
+| `get_option_chain`      | new       | `symbol`, `month`?, `trading_class`?, `max_expiries`?, `strikes_around_atm`?                                                                                  | expirations by trading class with days to expiry, strikes near the money, multiplier                                     | `reqSecDefOptParamsAsync`, one underlying ticker       |
+| `get_option_quotes`     | new       | `symbol`, `expiry`, `strikes`, `right` (C, P or both), `month`?, `trading_class`?                                                                             | per contract: bid, ask, mid, last, IV, delta, gamma, theta, vega, underlying price, Greeks source                        | `qualifyContractsAsync`, option tickers                |
+| `get_portfolio_risk`    | new       | none                                                                                                                                                          | net delta, gamma, theta, vega per underlying and in total, in contracts and in dollars                                   | positions plus option tickers, then `greeks.book_risk` |
 
 A `?` marks an optional argument. Defaults: `sec_type` auto-detected, `month` front, `max_expiries` 6, `strikes_around_atm` 10 each side, `right` both, `step` ONE_DAY, `period` ONE_MONTH, `outside_rth` false, `what` TRADES. `step`, `period`, `step_count` and `outside_rth` take the hosted IBKR connector's names and values (Weston, 2026-12-19).
 
@@ -100,11 +100,11 @@ A `?` marks an optional argument. Defaults: `sec_type` auto-detected, `month` fr
 
 Three layers, any one of which stops an order. Build and test all three.
 
-| Layer | What | Owner |
-| --- | --- | --- |
-| 1. TWS | "Read-Only API" checked in TWS API settings | Weston, once; document it in the README |
-| 2. Session | `connectAsync(..., readonly=True)` | `connection.py` |
-| 3. Code | At startup, replace every order method on the `IB` object (`placeOrder`, `cancelOrder`, `reqGlobalCancel`, `whatIfOrder`, `whatIfOrderAsync`, `bracketOrder`, `oneCancelsAll`, `exerciseOptions`) and on `ib.client` (`placeOrder`, `cancelOrder`, `reqGlobalCancel`, `exerciseOptions`) with a function that raises `ReadOnlyViolation` | `make_read_only()` in `connection.py` |
+| Layer      | What                                                                                                                                                                                                                                                                                                                                     | Owner                                   |
+| ---------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | --------------------------------------- |
+| 1. TWS     | "Read-Only API" checked in TWS API settings                                                                                                                                                                                                                                                                                              | Weston, once; document it in the README |
+| 2. Session | `connectAsync(..., readonly=True)`                                                                                                                                                                                                                                                                                                       | `connection.py`                         |
+| 3. Code    | At startup, replace every order method on the `IB` object (`placeOrder`, `cancelOrder`, `reqGlobalCancel`, `whatIfOrder`, `whatIfOrderAsync`, `bracketOrder`, `oneCancelsAll`, `exerciseOptions`) and on `ib.client` (`placeOrder`, `cancelOrder`, `reqGlobalCancel`, `exerciseOptions`) with a function that raises `ReadOnlyViolation` | `make_read_only()` in `connection.py`   |
 
 The draft `connection.py` already does layers 2 and 3. Check each method name against `ib_async` 3.x with `hasattr` at startup, and fail loudly at startup, not silently, if an expected order method is missing. Do not add a tool that touches orders, even a read-only-looking one such as `whatIfOrder`: it goes through the order path.
 
@@ -156,13 +156,13 @@ Units to match TWS: theta per calendar day (divide the yearly figure by 365) and
 
 Tests run with `uv run pytest` in seconds and need no TWS. A fake `IB` (`tests/fake_ib.py`) records how it is called and returns canned data for MES, ES, NQ, MNQ, CL, MCL and AAPL: futures months, option chains with two trading classes, tickers with and without model Greeks, positions, account values and historical bars.
 
-| File | Checks |
-| --- | --- |
-| `test_contracts.py` | Month parsing table (`202603`, `2026-03`, `Mar26`, `H6`, `MESH6`, `front`, bad input); root to exchange for every listed root; front month skips expired contracts; an unlisted month lists what is available; unknown root without `exchange` fails with a hint; stock versus future detection; ambiguous match returns candidates |
-| `test_marketdata.py` | Ticker to JSON, including empty bid and ask; `data` says delayed when market data type is 3 or 4; Greeks source is `tws` when `modelGreeks` exists and `computed` when it does not |
-| `test_greeks.py` | Put-call parity for Black-76 and Black-Scholes; delta between 0 and 1 for calls; vega and gamma positive; theta negative for long options; implied volatility solve returns the input volatility on a round trip; out-of-bounds mid gives null; book totals add up across a mixed MES, CL and AAPL book |
-| `test_readonly.py` | The five lock tests listed in the Read-only lock section |
-| `test_tools.py` | Each of the ten tools called through the MCP SDK's in-memory client against the fake: correct output shape, defaults applied, errors come back as readable messages |
+| File                 | Checks                                                                                                                                                                                                                                                                                                                              |
+| -------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `test_contracts.py`  | Month parsing table (`202603`, `2026-03`, `Mar26`, `H6`, `MESH6`, `front`, bad input); root to exchange for every listed root; front month skips expired contracts; an unlisted month lists what is available; unknown root without `exchange` fails with a hint; stock versus future detection; ambiguous match returns candidates |
+| `test_marketdata.py` | Ticker to JSON, including empty bid and ask; `data` says delayed when market data type is 3 or 4; Greeks source is `tws` when `modelGreeks` exists and `computed` when it does not                                                                                                                                                  |
+| `test_greeks.py`     | Put-call parity for Black-76 and Black-Scholes; delta between 0 and 1 for calls; vega and gamma positive; theta negative for long options; implied volatility solve returns the input volatility on a round trip; out-of-bounds mid gives null; book totals add up across a mixed MES, CL and AAPL book                             |
+| `test_readonly.py`   | The five lock tests listed in the Read-only lock section                                                                                                                                                                                                                                                                            |
+| `test_tools.py`      | Each of the ten tools called through the MCP SDK's in-memory client against the fake: correct output shape, defaults applied, errors come back as readable messages                                                                                                                                                                 |
 
 **Smoke test against paper TWS (port 7497).** Weston or the building agent runs this once and pastes the output into the README:
 
