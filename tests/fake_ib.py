@@ -1,19 +1,154 @@
 """Fake TWS: records how it is called and returns canned, anonymized data."""
 
 import asyncio
-from collections.abc import Awaitable
-from datetime import UTC, datetime
+from collections.abc import Awaitable, Callable
+from datetime import UTC, date, datetime, timedelta
 from typing import Any
 
-from ib_async import AccountValue, Contract, ContractDetails, Ticker
+from ib_async import AccountValue, BarData, BarDataList, Contract, ContractDetails, Ticker
+from ib_async.objects import OptionChain
 
 ACCOUNT = "U1234567"
 
 
-def _fut(sym: str, exch: str, local: str, month: str, last: str, mult: str, con_id: int, tc: str | None = None) -> ContractDetails:
+def _steps(low: float, high: float, step: float) -> list[float]:
+    return [round(low + i * step, 4) for i in range(round((high - low) / step) + 1)]
+
+
+def _chain(exch: str, under: int, tc: str, mult: str, exps: list[str], strikes: list[float]) -> OptionChain:
+    return OptionChain(exchange=exch, underlyingConId=under, tradingClass=tc, multiplier=mult, expirations=exps, strikes=strikes)
+
+
+# Option chains keyed by the underlying's conId, in the shapes paper TWS sent on 2026-12-19:
+# one chain per trading class; a futures month's chain holds only the options that settle into
+# it, and a front month near its end can have none (CLF7 here); a class may list several
+# expirations over one shared strike list; a stock's chain repeats per exchange. MES has no class
+# named MES: the third-Friday expiry is MS3E on the next future, as March's was MS3E on MESM7.
+# Neighbouring months can share a date (CLG7's LO and CLH7's XL2 both on Jan 14). Strikes are
+# made up; the conIds are the anonymized ones in CONTRACT_DETAILS.
+# ZC (paper TWS, 2026-12-19): the future's priceMagnifier is 100, so its chains list strikes in cents (442) and its
+# prices come in cents (close 441.5), while an option's details give strike 4.42 with priceMagnifier 100. Two
+# classes share a date on different futures, and IBKR orders them by class name: Dec 24 lists OCD (on the later
+# ZCZ7) before OZC (ZCH7), and Jan 8 CN2 (ZCZ7) before ZC2 (ZCH7). ZC's conIds continue the series at run time.
+_MES = _steps(6800, 7600, 25)
+_CL = _steps(50, 65, 0.5)
+_AAPL = _steps(300, 400, 2.5)
+_ZC = _steps(400, 480, 5)
+ZCH7, ZCZ7 = 400000001 + 60, 400000001 + 61
+CHAINS: dict[int, list[OptionChain]] = {
+    400000002: [  # MESZ6
+        _chain("CME", 400000002, "MS2E", "5", ["20261211"], _MES),
+        _chain("CME", 400000002, "MS2A", "5", ["20261214"], _MES[8:-8]),
+    ],
+    400000003: [  # MESH7
+        _chain("CME", 400000003, "MS4E", "5", ["20261224", "20270122"], _MES),
+        _chain("CME", 400000003, "MS3E", "5", ["20270219", "20261218", "20270115"], _MES),
+    ],
+    400000006: [],  # CLF7: no options left
+    400000007: [  # CLG7
+        _chain("NYMEX", 400000007, "LO", "1000", ["20270114"], _CL),
+        _chain("NYMEX", 400000007, "LO2", "1000", ["20270108"], _CL),
+    ],
+    400000011: [  # CLH7
+        _chain("NYMEX", 400000011, "LO", "1000", ["20270217"], _CL),
+        _chain("NYMEX", 400000011, "XL2", "1000", ["20270114"], _CL),
+    ],
+    345678901: [  # AAPL: the same chain on every exchange
+        _chain(exch, 345678901, "AAPL", "100", ["20261211", "20261218", "20261224", "20270115"], _AAPL) for exch in ("CBOE", "SMART", "ISE")
+    ],
+    ZCH7: [
+        _chain("CBOT", ZCH7, "OZC", "5000", ["20261224", "20270122"], _ZC),
+        _chain("CBOT", ZCH7, "ZC2", "5000", ["20270108"], _ZC),
+    ],
+    ZCZ7: [
+        _chain("CBOT", ZCZ7, "OCD", "5000", ["20261224"], _ZC),
+        _chain("CBOT", ZCZ7, "CN2", "5000", ["20270108"], _ZC),
+    ],
+}
+
+
+# Option contract details, in the shape paper TWS sent on 2026-12-19: a request with a strike and no right
+# answers with the call and the put; a strike with no contract that date answers with none (error 200 on
+# TWS). The contract month is the expiry month, except for classes such as CL's LO, whose month is the
+# future's (Jan 14 expiry, 202702). The multiplier is the chain's. Where a class lists several expirations,
+# not every listed strike is real on each: AAPL's Dec 11 has whole fives only, and MS2E's 7200 has a call only.
+CONTRACT_MONTHS: dict[tuple[str, str], str] = {("LO", "20270114"): "202702", ("LO", "20270217"): "202703", ("OZC", "20261224"): "202703"}
+REAL_STRIKES: dict[tuple[str, str], set[float]] = {("AAPL", "20261211"): {k for k in _AAPL if k % 5 == 0}}
+ONE_SIDED: dict[tuple[str, str, float], str] = {("MS2E", "20261211", 7200.0): "C"}
+# Option conIds are handed out at run time, one per (class, expiry, strike, right), continuing the anonymized
+# series 100 past its first value; no literal beyond the scanner's allowlist is needed.
+OPTION_IDS: dict[tuple[str, str, float, str], int] = {}
+
+
+def option_con_id(tc: str, expiry: str, strike: float, right: str) -> int:
+    return OPTION_IDS.setdefault((tc, expiry, strike, right), 400000001 + 100 + len(OPTION_IDS))
+
+
+def _underlying(con_id: int) -> ContractDetails | None:
+    return next((d for rows in CONTRACT_DETAILS.values() for d in rows if d.contract and d.contract.conId == con_id), None)
+
+
+def option_details(wanted: Contract) -> list[ContractDetails]:
+    """The option contracts at one (class, expiry, strike), from the chains above."""
+    tc, expiry, strike = wanted.tradingClass, wanted.lastTradeDateOrContractMonth, wanted.strike
+    for chains in CHAINS.values():
+        for ch in chains:
+            if ch.tradingClass != tc or ch.exchange != wanted.exchange or expiry not in ch.expirations:
+                continue
+            if strike not in ch.strikes or strike not in REAL_STRIKES.get((tc, expiry), {strike}):
+                return []
+            under = _underlying(ch.underlyingConId)
+            rights = ONE_SIDED.get((tc, expiry, strike), "CP")
+            return [_option(wanted, ch.multiplier, right, under) for right in rights if wanted.right in ("", right)]
+    return []
+
+
+def _option(wanted: Contract, mult: str, right: str, under: ContractDetails | None, tag: str = "") -> ContractDetails:
+    """One option's details. The strike is asked for in chain units and answered in IBKR's (divided by the magnifier)."""
+    tc, expiry = wanted.tradingClass, wanted.lastTradeDateOrContractMonth
+    magnifier = (under.priceMagnifier if under else 0) or 1
+    c = Contract(
+        secType=wanted.secType,
+        symbol=wanted.symbol,
+        lastTradeDateOrContractMonth=expiry,
+        strike=wanted.strike / magnifier,
+        right=right,
+        multiplier=mult,
+        exchange=wanted.exchange,
+        currency="USD",
+        localSymbol=f"{tc} {expiry} {right}{wanted.strike:g}",
+        tradingClass=tc,
+        conId=option_con_id(tc, expiry, wanted.strike, right + tag),
+    )
+    month = CONTRACT_MONTHS.get((tc, expiry), expiry[:6])
+    uc = under.contract if under else None
+    return ContractDetails(
+        contract=c, contractMonth=month, underConId=uc.conId if uc else 0, underSymbol=uc.localSymbol if uc else "", priceMagnifier=magnifier if under else 0
+    )
+
+
+def extra_options(wanted: Contract, extras: list[tuple[str, str]]) -> list[ContractDetails]:
+    """More contracts at one (class, expiry, strike), one per (right, multiplier): an adjusted option, or a duplicate."""
+    chain = next((ch for chains in CHAINS.values() for ch in chains if ch.tradingClass == wanted.tradingClass), None)
+    under = _underlying(chain.underlyingConId) if chain else None
+    return [_option(wanted, mult, right, under, tag=f"x{mult}") for right, mult in extras if wanted.right in ("", right)]
+
+
+def _fut(  # noqa: PLR0913 - one argument per contract field
+    sym: str, exch: str, local: str, month: str, last: str, mult: str, con_id: int, tc: str | None = None, magnifier: int = 1
+) -> ContractDetails:
     c = Contract(secType="FUT", symbol=sym, exchange=exch, localSymbol=local, lastTradeDateOrContractMonth=last, multiplier=mult, currency="USD", conId=con_id)
     c.tradingClass = tc or sym
-    return ContractDetails(contract=c, contractMonth=month, longName=f"{sym} future")
+    return ContractDetails(contract=c, contractMonth=month, longName=f"{sym} future", priceMagnifier=magnifier)
+
+
+def _cl(local: str, month: str, last: str, con_id: int) -> ContractDetails:
+    """A CL month with a session schedule in the shape paper TWS sent on 2026-12-19; the times are made up."""
+    details = _fut("CL", "NYMEX", local, month, last, "1000", con_id)
+    details.timeZoneId = "US/Eastern"
+    details.liquidHours = "20250113:0900-20250113:1400;20250114:0900-20250114:1400;20250118:CLOSED"
+    details.tradingHours = "20250112:1800-20250113:1700;20250113:1800-20250114:1700;20250118:CLOSED"
+    return details
 
 
 def _stk(sym: str, exch: str, prim: str, cur: str, con_id: int) -> ContractDetails:
@@ -34,8 +169,13 @@ CONTRACT_DETAILS: dict[tuple[str, str, str], list[ContractDetails]] = {
         _fut("ES", "CME", "ESZ6", "202612", "20261218", "50", 400000004),
     ],
     ("FUT", "CL", "NYMEX"): [
-        _fut("CL", "NYMEX", "CLG7", "202702", "20270120", "1000", 400000007),
-        _fut("CL", "NYMEX", "CLF7", "202701", "20261221", "1000", 400000006),
+        _cl("CLH7", "202703", "20270222", 400000011),
+        _cl("CLG7", "202702", "20270120", 400000007),
+        _cl("CLF7", "202701", "20261221", 400000006),
+    ],
+    ("FUT", "ZC", "CBOT"): [
+        _fut("ZC", "CBOT", "ZCZ7", "202712", "20271214", "5000", ZCZ7, magnifier=100),
+        _fut("ZC", "CBOT", "ZCH7", "202703", "20270312", "5000", ZCH7, magnifier=100),
     ],
     ("FUT", "NG", "NYMEX"): [_fut("NG", "NYMEX", "NGF27", "202701", "20261228", "10000", 400000008)],
     ("FUT", "SI", "COMEX"): [
@@ -50,11 +190,31 @@ CONTRACT_DETAILS: dict[tuple[str, str, str], list[ContractDetails]] = {
 }
 
 
+class FakeEvent:
+    """Just enough of an ib_async event: += and -= a handler, and emit."""
+
+    def __init__(self) -> None:
+        self.handlers: list[Callable[..., None]] = []
+
+    def __iadd__(self, handler: Callable[..., None]) -> "FakeEvent":
+        self.handlers.append(handler)
+        return self
+
+    def __isub__(self, handler: Callable[..., None]) -> "FakeEvent":
+        self.handlers.remove(handler)
+        return self
+
+    def emit(self, *args: Any) -> None:
+        for handler in list(self.handlers):
+            handler(*args)
+
+
 class FakeClient:
     """Stands in for ib_async's low-level Client. Order methods exist so the lock can replace them."""
 
     def __init__(self) -> None:
         self.calls: list[str] = []
+        self._reqIdSeq = 1  # like ib_async 3.1.0: the next request's id, taken when the request is sent
 
     def placeOrder(self, *_a: Any, **_k: Any) -> None:
         self.calls.append("placeOrder")
@@ -79,14 +239,27 @@ class FakeIB:
         self._connected = False
         self.order_calls: list[str] = []
         self.requests: list[Contract] = []
+        self.chain_requests: list[tuple[str, str, str, int]] = []  # every reqSecDefOptParams, in order
         self.accounts: list[str] = [ACCOUNT]
         self.hang: set[str] = set()  # method names that never answer, like TWS with no error code
+        self.silent_tickers: set[str] = set()  # local symbols whose snapshot never answers
+        self.silent_chains: set[int] = set()  # underlying conIds whose chain request never answers
+        self.silent_option_classes: set[str] = set()  # option trading classes whose contract details never answer
+        self.option_requests: list[Contract] = []  # every option contract-details request, in order
+        self.option_refusals: dict[tuple[str, str, float], int] = {}  # (class, expiry, chain strike) -> error code TWS refuses with
+        self.option_extras: dict[tuple[str, str, float], list[tuple[str, str]]] = {}  # more contracts there: (right, multiplier)
+        self.option_noise: list[tuple[int, int]] = []  # (reqId, code) errors for other requests, sent before each option answer
+        self.errorEvent = FakeEvent()
         self.updates_for: list[str] = []  # every account-updates request, in order
         self.streaming: str | None = None  # the one account TWS streams updates for
         self.in_flight: str | None = None  # the account whose download has not ended yet
         self.download_gate: asyncio.Event | None = None  # when set, a download pauses after its first row until the event fires
         self.updates: dict[str, list[AccountValue]] = {}  # rows per account; ACCOUNT falls back to ACCOUNT_UPDATES
         self._values: dict[tuple[str, str, str], AccountValue] = {}  # like ib_async's wrapper: rows stay after a switch
+        self.history_asks: list[tuple[str, str, str, str, bool, bool]] = []  # (symbol, duration, bar size, what, useRTH, keepUpToDate)
+        self.history: dict[tuple[str, str], list[BarData]] = {}  # overrides HISTORY per (local symbol or symbol, what)
+        self.refusals = dict(HISTORY_REFUSALS)  # (local symbol or symbol, what) -> (code, message, contract attached)
+        self.history_noise: list[tuple[int, int, str, Contract | None]] = []  # errors for other requests, sent before each answer
 
     async def connectAsync(self, host: str, port: int, **kwargs: Any) -> "FakeIB":
         self.connect_args = {"host": host, "port": port, **kwargs}
@@ -139,12 +312,73 @@ class FakeIB:
 
     async def reqTickersAsync(self, *wanted: Contract) -> list[Ticker]:
         await self._maybe_hang("reqTickersAsync")
+        if any((c.localSymbol or c.symbol) in self.silent_tickers for c in wanted):
+            await asyncio.Event().wait()
         return [TICKERS.get(c.localSymbol or c.symbol, Ticker(contract=c)) for c in wanted]
 
-    async def reqContractDetailsAsync(self, contract: Contract) -> list[ContractDetails]:
+    async def reqHistoricalDataAsync(
+        self,
+        contract: Contract,
+        endDateTime: str,
+        durationStr: str,
+        barSizeSetting: str,
+        whatToShow: str,
+        useRTH: bool,
+        formatDate: int = 1,
+        keepUpToDate: bool = False,
+    ) -> BarDataList:
+        await self._maybe_hang("reqHistoricalDataAsync")
+        bars = BarDataList()
+        bars.reqId = self.client._reqIdSeq  # like ib_async 3.1.0: the list carries the request's id, even when refused
+        self.client._reqIdSeq += 1  # one id sequence for every request, as in ib_async
+        name = contract.localSymbol or contract.symbol
+        self.history_asks.append((name, durationStr, barSizeSetting, whatToShow, useRTH, keepUpToDate))
+        for noise in self.history_noise:
+            self.errorEvent.emit(*noise)
+        # Like paper TWS 2026-12-19: a refusal is an empty list plus an error event, never an exception.
+        if (name, whatToShow) in self.refusals:
+            code, message, attached = self.refusals[(name, whatToShow)]
+            self.errorEvent.emit(-1, 2106, "HMDS data farm connection is OK:ushmds", None)
+            self.errorEvent.emit(bars.reqId, code, message, contract if attached else None)
+            return bars
+        if (name, whatToShow) in self.history:
+            bars.extend(self.history[(name, whatToShow)])
+            return bars
+        intraday = not barSizeSetting.startswith(("1 day", "1 week", "1 month"))
+        bars.extend(HISTORY.get((whatToShow, intraday), []))
+        return bars
+
+    def reqContractDetailsAsync(self, contract: Contract) -> Awaitable[list[ContractDetails]]:
+        # Like ib_async 3.1.0: the reqId is taken when the request is sent, before anything is awaited.
+        req_id = self.client._reqIdSeq
+        self.client._reqIdSeq += 1
+        return self._contract_details(req_id, contract)
+
+    async def _contract_details(self, req_id: int, contract: Contract) -> list[ContractDetails]:
         await self._maybe_hang("reqContractDetailsAsync")
-        self.requests.append(contract)
-        return list(CONTRACT_DETAILS.get((contract.secType, contract.symbol, contract.exchange), []))
+        if contract.secType not in ("FOP", "OPT"):
+            self.requests.append(contract)
+            return list(CONTRACT_DETAILS.get((contract.secType, contract.symbol, contract.exchange), []))
+        self.option_requests.append(contract)
+        if contract.tradingClass in self.silent_option_classes:
+            await asyncio.Event().wait()
+        for other, code in self.option_noise:
+            self.errorEvent.emit(other, code, "an error about another request", None)
+        key = (contract.tradingClass, contract.lastTradeDateOrContractMonth, contract.strike)
+        if key in self.option_refusals:  # like ib_async with RaiseRequestErrors off: an empty list, whatever the code
+            self.errorEvent.emit(req_id, self.option_refusals[key], "refused", contract)
+            return []
+        found = option_details(contract) + extra_options(contract, self.option_extras.get(key, []))
+        if not found:
+            self.errorEvent.emit(req_id, 200, "No security definition has been found for the request", contract)
+        return found
+
+    async def reqSecDefOptParamsAsync(self, symbol: str, exchange: str, sec_type: str, con_id: int) -> list[OptionChain]:
+        await self._maybe_hang("reqSecDefOptParamsAsync")
+        self.chain_requests.append((symbol, exchange, sec_type, con_id))
+        if con_id in self.silent_chains:
+            await asyncio.Event().wait()
+        return list(CHAINS.get(con_id, []))
 
     # Order methods, present so make_read_only has something to replace.
     def placeOrder(self, *_a: Any, **_k: Any) -> None:
@@ -181,6 +415,10 @@ TICKERS: dict[str, Ticker] = {
     "AAPL": Ticker(bid=348.2, ask=348.94, last=348.57, close=352.27, volume=74288.0, marketDataType=1, time=_AT),
     "SPX": Ticker(last=7258.07, close=7257.08, marketDataType=3, time=_AT),
     "ESZ6": Ticker(bid=float("nan"), ask=-1.0, last=float("nan"), close=7264.0, marketDataType=1, time=_AT),
+    # Market closed (paper TWS, Saturday 2026-12-19): CL came back with a close and nothing else.
+    "CLG7": Ticker(close=57.2, marketDataType=1, time=_AT),
+    "ZCH7": Ticker(close=441.5, marketDataType=1, time=_AT),  # cents, like the chain's strikes
+    "ZCZ7": Ticker(close=452.0, marketDataType=1, time=_AT),
 }
 
 
@@ -249,3 +487,36 @@ ACCOUNT_UPDATES: list[AccountValue] = [
     _av("$LEDGER-ExchangeRate", "1.00", "BASE"),
     _av("SettledCashByDate", "20250115:981000.00;20250116:990000.00", "BASE"),
 ]
+
+
+def _bars(start: date | datetime, step: timedelta, closes: list[float], volume: float, spread: float) -> list[BarData]:
+    """Bars in the shape paper TWS sent on 2026-12-19; prices and dates are made up. Weekend days are skipped for daily bars."""
+    out: list[BarData] = []
+    when = start
+    for close in closes:
+        while step >= timedelta(days=1) and when.weekday() >= 5:
+            when += timedelta(days=1)
+        out.append(
+            BarData(date=when, open=close - spread / 2, high=close + spread, low=close - spread, close=close, volume=volume, average=close, barCount=100)
+        )
+        when += step
+    return out
+
+
+# Canned history keyed by (whatToShow, intraday). Shapes as paper TWS sent them on 2026-12-19:
+# daily bars carry a date and intraday bars a UTC datetime at the bar's start; MIDPOINT volume
+# is -1; implied-volatility bars hold decimals, volume 1 and bar count 0.
+_DAILY = [6000.0 + 5 * i for i in range(25)]
+HISTORY: dict[tuple[str, bool], list[BarData]] = {
+    ("TRADES", False): _bars(date(2025, 1, 2), timedelta(days=1), _DAILY, 1000000.0, 20.0),
+    ("TRADES", True): _bars(datetime(2025, 1, 15, 14, 0, tzinfo=UTC), timedelta(hours=1), [6050.0 + i for i in range(8)], 20000.0, 2.0),
+    ("MIDPOINT", False): _bars(date(2025, 1, 2), timedelta(days=1), _DAILY, -1.0, 20.0),
+    ("OPTION_IMPLIED_VOLATILITY", False): [
+        BarData(date=date(2025, 1, 15), open=0.18, high=0.21, low=0.16, close=0.2, volume=1.0, average=0.19, barCount=0),
+        BarData(date=date(2025, 1, 16), open=0.2, high=0.22, low=0.17, close=0.19, volume=1.0, average=0.2, barCount=0),
+    ],
+}
+# (local symbol or symbol, whatToShow) -> the error paper TWS sent with an empty list, and whether it named the contract
+HISTORY_REFUSALS: dict[tuple[str, str], tuple[int, str, bool]] = {
+    ("SPX", "MIDPOINT"): (162, "Historical Market Data Service error message:No historical market data for SPX/IND@CBOE MidPoint 1d", True),
+}

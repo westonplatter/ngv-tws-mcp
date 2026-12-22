@@ -11,7 +11,7 @@ Interactive Brokers account through the TWS desktop app:
 
 Works across futures, futures options, stocks and stock options.
 
-> **Status: in progress.** Three of the ten tools below are built and checked
+> **Status: in progress.** Seven of the ten tools below are built and checked
 > against paper TWS. See [build status](docs/status.md) for each tool.
 
 <picture>

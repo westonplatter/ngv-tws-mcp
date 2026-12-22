@@ -289,7 +289,7 @@ const T=[
   ask:'What is my net delta and theta by underlying?',in:[],
   cols:['Underlying','Net Δ','$ Δ','Γ','Θ $/day','ν $/vol pt'],rows:[['MES','+2.36 MES','+72,010','-0.05','+96','-210'],['AAPL','+265 sh','+62,040','+6.3','-27','+87'],['Total','','+134,050','','+69','-123']],total:true},
  {n:'get_price_history',d:'OHLCV bars or IV history',k:['fut','stk'],
-  ask:'Daily NQ bars for the last month',in:['symbol=NQ','month','duration=1 M','bar_size=1 day','what=TRADES|MIDPOINT|OPTION_IMPLIED_VOLATILITY'],
+  ask:'Daily NQ bars for the last month',in:['symbol=NQ','month','step=ONE_DAY','period=ONE_MONTH','outside_rth','what=TRADES|MIDPOINT|OPTION_IMPLIED_VOLATILITY'],
   cols:['Date','Open','High','Low','Close','Volume'],rows:[['2026-11-27','21,410','21,560','21,350','21,520','412,300'],['2026-11-30','21,520','21,640','21,470','21,600','388,900'],['2026-12-01','21,600','21,710','21,480','21,505','455,100']]},
 ];
 const tools=document.getElementById('tools'),detail=document.getElementById('detail');

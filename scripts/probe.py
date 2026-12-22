@@ -6,8 +6,12 @@ anonymize it before it goes into a file in this repository.
     uv run python scripts/probe.py preflight
     uv run python scripts/probe.py tool search_contracts '{"symbol": "MES"}'
     uv run python scripts/probe.py raw balances
-    uv run python scripts/probe.py raw history [SYMBOL ...]
+    uv run python scripts/probe.py raw history [SYMBOL[:SEC_TYPE] ...]
+    uv run python scripts/probe.py raw history_edges
+    uv run python scripts/probe.py raw history_ibkr [SYMBOL[:SEC_TYPE] ...]
     uv run python scripts/probe.py raw options [SYMBOL ...]
+    uv run python scripts/probe.py raw chain [SYMBOL ...]
+    uv run python scripts/probe.py raw ids [SYMBOL ...]
 
 `raw` shows what TWS itself returns before a tool is written. It prints no conIds
 and replaces account ids, so its output can be pasted to whoever is writing the tool.
@@ -155,9 +159,13 @@ async def raw_balances(ib: Any, errors: list[tuple[int, str]], _symbols: list[st
 
 
 async def raw_history(ib: Any, errors: list[tuple[int, str]], symbols: list[str]) -> None:
-    """Bars for each symbol and each request in HISTORY_ASKS: count, timing, first and last bar."""
-    for symbol in symbols:
-        details = await contracts.resolve_underlying(ib, symbol)
+    """Bars for each symbol and each request in HISTORY_ASKS: count, timing, first and last bar.
+
+    A symbol may carry a security type, as in SPX:IND.
+    """
+    for token in symbols:
+        symbol, _, sec_type = token.partition(":")
+        details = await contracts.resolve_underlying(ib, symbol, sec_type or None)
         c = details.contract
         show(f"{c.localSymbol or c.symbol} ({c.secType} {c.exchange})")
         for duration, size, what, rth in HISTORY_ASKS:
@@ -165,6 +173,132 @@ async def raw_history(ib: Any, errors: list[tuple[int, str]], symbols: list[str]
             show(f"  {duration} / {size} / {what} / rth={rth}: {'no reply' if late else len(bars or [])} bar(s) in {secs:.2f}s")
             for bar in (bars or [])[:1] + (bars or [])[1:][-1:]:
                 show(f"    {bar.date!s} o={bar.open} h={bar.high} l={bar.low} c={bar.close} v={bar.volume} n={bar.barCount}")
+            flush_errors(errors)
+
+
+# (what it tests, symbol, duration, bar size, what to show, regular hours only)
+HISTORY_EDGES = (
+    ("bar size TWS does not list", "AAPL", "1 M", "7 mins", "TRADES", False),
+    ("duration TWS cannot parse", "AAPL", "1 fortnight", "1 day", "TRADES", False),
+    ("duration with no unit", "AAPL", "30", "1 day", "TRADES", False),
+    ("what to show TWS does not list", "AAPL", "1 M", "1 day", "FOO", False),
+    ("30 D of daily bars (calendar or trading days?)", "AAPL", "30 D", "1 day", "TRADES", False),
+    ("1 Y of 1 min bars (too many bars)", "AAPL", "1 Y", "1 min", "TRADES", False),
+    ("30 sec bars, 1 D", "AAPL", "1 D", "30 secs", "TRADES", False),
+    ("5 Y of daily bars (over 1000?)", "AAPL", "5 Y", "1 day", "TRADES", False),
+    ("1 Y of weekly bars", "AAPL", "1 Y", "1 week", "TRADES", False),
+    ("1 Y of monthly bars", "AAPL", "1 Y", "1 month", "TRADES", False),
+    ("BID", "AAPL", "1 W", "1 day", "BID", False),
+    ("ASK", "AAPL", "1 W", "1 day", "ASK", False),
+    ("BID_ASK", "AAPL", "1 W", "1 day", "BID_ASK", False),
+    ("ADJUSTED_LAST", "AAPL", "1 W", "1 day", "ADJUSTED_LAST", False),
+    ("HISTORICAL_VOLATILITY", "AAPL", "1 W", "1 day", "HISTORICAL_VOLATILITY", False),
+    ("5 D hourly, regular hours only (future)", "MES", "5 D", "1 hour", "TRADES", True),
+    ("5 D hourly, regular hours only (stock)", "AAPL", "5 D", "1 hour", "TRADES", True),
+    ("5 D hourly TRADES, index", "SPX:IND", "5 D", "1 hour", "TRADES", False),
+    ("the same request twice, back to back (1/2)", "MES", "1 M", "1 day", "TRADES", False),
+    ("the same request twice, back to back (2/2)", "MES", "1 M", "1 day", "TRADES", False),
+)
+
+
+async def raw_history_edges(ib: Any, errors: list[tuple[int, str]], _symbols: list[str]) -> None:
+    """Refused requests, limits, other `what` values and a repeat request, one line each."""
+    cache: dict[str, Contract] = {}
+    for label, token, duration, size, what, rth in HISTORY_EDGES:
+        if token not in cache:
+            symbol, _, sec_type = token.partition(":")
+            cache[token] = (await contracts.resolve_underlying(ib, symbol, sec_type or None)).contract  # type: ignore[assignment]
+        c = cache[token]
+        try:
+            bars, secs, late = await timed(ib.reqHistoricalDataAsync(c, "", duration, size, what, rth), RAW_WAIT)
+        except ValueError as exc:  # ib_async refuses a malformed duration before sending anything
+            show(f"{label}: {duration} / {size}: ib_async raised ValueError: {exc}")
+            continue
+        show(f"{label}: {c.localSymbol or c.symbol} {duration} / {size} / {what} / rth={rth}: {'no reply' if late else len(bars or [])} bar(s) in {secs:.2f}s")
+        for bar in (bars or [])[:1] + (bars or [])[1:][-1:]:
+            show(
+                f"    {type(bar.date).__name__} {bar.date!s} o={bar.open} h={bar.high} l={bar.low} c={bar.close} v={bar.volume} n={bar.barCount} avg={bar.average}"
+            )
+        flush_errors(errors)
+    listed = await ib.reqContractDetailsAsync(Contract(secType="FUT", symbol="MES", exchange="CME", includeExpired=True))
+    today = date.today().strftime("%Y%m%d")
+    expired = [d.contract for d in listed if d.contract and d.contract.lastTradeDateOrContractMonth[:8] < today]
+    old = max(expired, key=lambda c: c.lastTradeDateOrContractMonth, default=None)  # the most recently expired month
+    if old is not None:
+        bars, secs, late = await timed(ib.reqHistoricalDataAsync(old, "", "1 W", "1 day", "TRADES", False), RAW_WAIT)
+        show(f"latest expired {old.localSymbol} 1 W / 1 day: {'no reply' if late else len(bars or [])} bar(s) in {secs:.2f}s")
+        flush_errors(errors)
+    else:
+        show("latest expired MES month: TWS listed none")
+
+
+# The hosted IBKR connector's step and period values, as the TWS strings they become.
+IBKR_STEPS = (
+    ("THIRTY_SECS", "30 secs"),
+    ("ONE_MIN", "1 min"),
+    ("TWO_MINS", "2 mins"),
+    ("FIVE_MINS", "5 mins"),
+    ("TEN_MINS", "10 mins"),
+    ("FIFTEEN_MINS", "15 mins"),
+    ("THIRTY_MINS", "30 mins"),
+    ("ONE_HOUR", "1 hour"),
+    ("TWO_HOURS", "2 hours"),
+    ("FOUR_HOURS", "4 hours"),
+    ("ONE_DAY", "1 day"),
+    ("ONE_WEEK", "1 week"),
+    ("ONE_MONTH", "1 month"),
+)
+IBKR_PERIODS = (
+    ("ONE_DAY", "1 D"),
+    ("TWO_DAYS", "2 D"),
+    ("THREE_DAYS", "3 D"),
+    ("ONE_WEEK", "1 W"),
+    ("TWO_WEEKS", "2 W"),
+    ("ONE_MONTH", "1 M"),
+    ("THREE_MONTHS", "3 M"),
+    ("SIX_MONTHS", "6 M"),
+    ("ONE_YEAR", "1 Y"),
+    ("TWO_YEARS", "2 Y"),
+    ("FIVE_YEARS", "5 Y"),
+)
+# (what it tests, duration, bar size, regular hours only): how a bar count could become a duration
+STEP_COUNT_ASKS = (
+    ("1800 S of 1 min on a Saturday", "1800 S", "1 min", False),
+    ("86400 S of 1 hour", "86400 S", "1 hour", False),
+    ("10 D of 1 day, all hours", "10 D", "1 day", False),
+    ("10 D of 1 day, regular hours", "10 D", "1 day", True),
+    ("3 D of 1 hour, regular hours", "3 D", "1 hour", True),
+    ("10 W of 1 week", "10 W", "1 week", False),
+    ("10 M of 1 month", "10 M", "1 month", False),
+    ("400 D of 1 day (over 365 D)", "400 D", "1 day", False),
+    ("4 Y of 1 day", "4 Y", "1 day", False),
+    ("1 M of 1 day OPTION_IMPLIED_VOLATILITY, regular hours", "1 M", "1 day", True),
+)
+
+
+async def raw_history_ibkr(ib: Any, errors: list[tuple[int, str]], symbols: list[str]) -> None:
+    """Every IBKR step and period as a TWS string, and the duration a bar count would need."""
+    for token in symbols:
+        symbol, _, sec_type = token.partition(":")
+        c = (await contracts.resolve_underlying(ib, symbol, sec_type or None)).contract
+        name = c.localSymbol or c.symbol
+        for step, size in IBKR_STEPS:
+            duration = {"1 day": "1 M", "1 week": "1 Y", "1 month": "1 Y"}.get(size, "1 D")
+            bars, secs, late = await timed(ib.reqHistoricalDataAsync(c, "", duration, size, "TRADES", False), RAW_WAIT)
+            first, last = (bars[0].date, bars[-1].date) if bars else (None, None)
+            show(f"{name} step {step} = {size} over {duration}: {'no reply' if late else len(bars or [])} bar(s) in {secs:.2f}s, {first} .. {last}")
+            flush_errors(errors)
+        for period, duration in IBKR_PERIODS:
+            bars, secs, late = await timed(ib.reqHistoricalDataAsync(c, "", duration, "1 day", "TRADES", False), RAW_WAIT)
+            show(
+                f"{name} period {period} = {duration} of 1 day: {'no reply' if late else len(bars or [])} bar(s) in {secs:.2f}s, from {bars[0].date if bars else None}"
+            )
+            flush_errors(errors)
+        for label, duration, size, rth in STEP_COUNT_ASKS:
+            what = "OPTION_IMPLIED_VOLATILITY" if "VOLATILITY" in label else "TRADES"
+            bars, secs, late = await timed(ib.reqHistoricalDataAsync(c, "", duration, size, what, rth), RAW_WAIT)
+            first, last = (bars[0].date, bars[-1].date) if bars else (None, None)
+            show(f"{name} {label}: {'no reply' if late else len(bars or [])} bar(s) in {secs:.2f}s, {first} .. {last}")
             flush_errors(errors)
 
 
@@ -273,6 +407,97 @@ async def raw_stream(ib: Any, errors: list[tuple[int, str]], good: list[Contract
     flush_errors(errors)
 
 
+async def underlying_price(ib: Any, under: Contract) -> tuple[float | None, str]:
+    """Last, else mid, else close, with which one and how long it took.
+
+    Bounded: on paper TWS 2026-12-19 (a Saturday) an MES snapshot never answered.
+    """
+    ticker, secs, late = await timed(marketdata.get_ticker(ib, under), RAW_WAIT)
+    if late or ticker is None:
+        return None, f"no reply in {secs:.1f}s"
+    quote = marketdata.ticker_to_dict(ticker)
+    present = [key for key in ("last", "mid", "close") if quote[key] is not None]
+    price = quote[present[0]] if present else None
+    return price, f"{quote['data']}, present {present} in {secs:.2f}s"
+
+
+async def chain_underlyings(ib: Any, root: str, fut: bool) -> list[Contract]:
+    """Up to three futures months (the class equal to the root preferred), or the stock itself."""
+    if not fut:
+        return [(await contracts.resolve_underlying(ib, root)).contract]
+    months = await contracts.futures_details(ib, root)
+    return [d.contract for d in ([d for d in months if d.contract.tradingClass == root] or months)[:3]]
+
+
+def show_chains(chains: list[Any], under: Contract, today: str) -> None:
+    for c in sorted(chains, key=lambda c: (min(c.expirations or [""]), c.tradingClass)):
+        exp = sorted(c.expirations)
+        past = [e for e in exp if e < today]
+        show(
+            f"  {c.exchange} class={c.tradingClass} mult={c.multiplier!r} underlying is this future={c.underlyingConId == under.conId} "
+            f"{len(exp)} exp {exp[:8]}{' ...' if len(exp) > 8 else ''} past={len(past)} today={today in exp} {len(c.strikes)} strikes"
+        )
+
+
+async def raw_chain(ib: Any, errors: list[tuple[int, str]], symbols: list[str]) -> None:
+    """Issue 15: chain layout per future, timing, and which listed (expiry, strike) pairs are real."""
+    today = date.today().strftime("%Y%m%d")
+    for symbol in symbols:
+        root = contracts.normalize_symbol(symbol)
+        fut = contracts.detect_sec_type(root) == "FUT"
+        unders = await chain_underlyings(ib, root, fut)
+        front_chains: list[Any] = []
+        for n, under in enumerate(unders):
+            name = under.localSymbol or under.symbol
+            for attempt in ("first", "repeat"):
+                chains, secs, late = await timed(ib.reqSecDefOptParamsAsync(under.symbol, under.exchange if fut else "", under.secType, under.conId), RAW_WAIT)
+                chains = chains or []
+                show(f"{name} chains ({attempt}): {'no reply' if late else len(chains)} in {secs:.2f}s, exchanges {sorted({c.exchange for c in chains})}")
+                chains = [c for c in chains if fut or c.exchange == "SMART"]
+            show_chains(chains, under, today)
+            flush_errors(errors)
+            front_chains = chains if n == 0 else front_chains
+        if unders:
+            await raw_real_strikes(ib, errors, unders[0], front_chains, fut)
+        show()
+
+
+async def raw_real_strikes(ib: Any, errors: list[tuple[int, str]], under: Contract, chains: list[Any], fut: bool) -> None:
+    """For the six nearest (class, expiry) pairs: one contract-details request each, real strikes against listed."""
+    kind = FuturesOption if fut else Option
+    pairs = sorted((e, c.tradingClass, c) for c in chains for e in c.expirations if e >= date.today().strftime("%Y%m%d"))[:6]
+    for expiry, tc, chain in pairs:
+        whole = kind(under.symbol, expiry, exchange=chain.exchange, currency=under.currency, tradingClass=tc)
+        for attempt in ("first", "repeat"):
+            rows, secs, late = await timed(ib.reqContractDetailsAsync(whole), RAW_WAIT)
+            rows = rows or []
+            kinds = sorted({d.contract.secType for d in rows if d.contract})
+            opts = [d for d in rows if d.contract and d.contract.secType == whole.secType]
+            strikes = {d.contract.strike for d in opts}
+            listed = set(chain.strikes)
+            mults = sorted({d.contract.multiplier for d in opts})
+            unders = {d.underConId for d in opts}
+            show(
+                f"  {tc} {expiry} ({attempt}): {'no reply' if late else len(rows)} rows in {secs:.2f}s secTypes={kinds} "
+                f"real strikes {len(strikes)} of {len(listed)} listed, not listed {len(strikes - listed)}, mult {mults}, "
+                f"underlyings {len(unders)} (chosen future among them={under.conId in unders})"
+            )
+        if opts:
+            d = opts[0]
+            show(
+                f"    first: {d.contract.localSymbol} lastTrade={d.contract.lastTradeDateOrContractMonth} lastTradeTime={d.lastTradeTime!r} "
+                f"timeZone={d.timeZoneId!r} realExpiration={d.realExpirationDate!r} contractMonth={d.contractMonth!r} exch={d.contract.exchange} cur={d.contract.currency}"
+            )
+        flush_errors(errors)
+    if pairs:
+        month = pairs[0][0][:6]
+        found, secs, late = await timed(ib.reqOptionStrikesAsync(under, month), RAW_WAIT)
+        show(f"  reqOptionStrikes({month}): {'no reply' if late else len(found or [])} listing(s) in {secs:.2f}s")
+        for s in found or []:
+            show(f"    {s.expiration} {s.tradingClass} mult={s.multiplier} {len(s.strikes)} strikes on chosen={s.underlyingConId == under.conId}")
+        flush_errors(errors)
+
+
 async def raw_options(ib: Any, errors: list[tuple[int, str]], symbols: list[str]) -> None:
     """Option chains per trading class for each symbol (two months of a future), then quotes for one expiry."""
     today = date.today()
@@ -285,11 +510,8 @@ async def raw_options(ib: Any, errors: list[tuple[int, str]], symbols: list[str]
             unders = [(await contracts.resolve_underlying(ib, root)).contract]
         for n, under in enumerate(unders):
             name = under.localSymbol or under.symbol
-            quote = marketdata.ticker_to_dict(await marketdata.get_ticker(ib, under))
-            price = next((quote[key] for key in ("last", "mid", "close") if quote[key] is not None), None)
-            show(
-                f"{name} ({under.secType} {under.exchange}, last trade {under.lastTradeDateOrContractMonth or 'n/a'}): underlying price {price} ({quote['data']})"
-            )
+            price, data = await underlying_price(ib, under)
+            show(f"{name} ({under.secType} {under.exchange}, last trade {under.lastTradeDateOrContractMonth or 'n/a'}): underlying price {price} ({data})")
             exchange = under.exchange if under.secType == "FUT" else ""
             chains, secs, late = await timed(ib.reqSecDefOptParamsAsync(under.symbol, exchange, under.secType, under.conId), RAW_WAIT)
             chains = sorted(chains or [], key=lambda c: (c.exchange, c.tradingClass))
@@ -305,7 +527,66 @@ async def raw_options(ib: Any, errors: list[tuple[int, str]], symbols: list[str]
         show()
 
 
-RAW = {"balances": raw_balances, "history": raw_history, "options": raw_options}
+async def details_timed(ib: Any, wanted: list[Contract], together: bool) -> tuple[list[int], float]:
+    """Contract-details rows per request and the total seconds, sent together or one at a time."""
+    start = time.perf_counter()
+    if together:
+        answers = await asyncio.wait_for(asyncio.gather(*(ib.reqContractDetailsAsync(c) for c in wanted)), RAW_WAIT * 2)
+    else:
+        answers = [await asyncio.wait_for(ib.reqContractDetailsAsync(c), RAW_WAIT) for c in wanted]
+    return [len(a) for a in answers], time.perf_counter() - start
+
+
+async def raw_ids(ib: Any, errors: list[tuple[int, str]], symbols: list[str]) -> None:
+    """Contract ids and descriptions for get_option_chain: what option contract details cost, whole expiry against strike window."""
+    today = date.today().strftime("%Y%m%d")
+    for symbol in symbols:
+        root = contracts.normalize_symbol(symbol)
+        fut = contracts.detect_sec_type(root) == "FUT"
+        kind = FuturesOption if fut else Option
+        unders = await chain_underlyings(ib, root, fut)
+        chains = [c for u in unders for c in await contracts._option_chains_on(ib, u)]
+        pairs = sorted((e, c.tradingClass, c) for c in chains for e in c.expirations if e >= today)[:8]
+        show(f"{root} ({'FOP' if fut else 'OPT'}): {len(pairs)} nearest listings {[f'{tc} {e}' for e, tc, _ in pairs]}")
+
+        def whole(e: str, tc: str, ch: Any) -> Contract:
+            return kind(root, e, exchange=ch.exchange, currency="USD", tradingClass=tc)  # noqa: B023 — only called within this iteration
+
+        def window(e: str, tc: str, ch: Any) -> list[Contract]:
+            ks = sorted(ch.strikes)
+            mid = len(ks) // 2  # the probe centres on the middle strike: no price is needed to time the requests
+            return [kind(root, e, k, "", ch.exchange, currency="USD", tradingClass=tc) for k in ks[max(mid - 10, 0) : mid + 11]]  # noqa: B023 — only called within this iteration
+
+        try:
+            for label, wanted, together in (
+                ("whole expiry, one at a time, 2 listings", [whole(*p) for p in pairs[0:2]], False),
+                ("whole expiry, together, 4 listings", [whole(*p) for p in pairs[2:6]], True),
+                ("whole expiry repeated (first listing)", [whole(*pairs[0])], False),
+                ("21-strike window, together (no right)", window(*pairs[6]) if len(pairs) > 6 else [], True),
+                ("21-strike window, one at a time (no right)", window(*pairs[7]) if len(pairs) > 7 else [], False),
+                ("21-strike window repeated, together", window(*pairs[6]) if len(pairs) > 6 else [], True),
+                ("six 21-strike windows together (126 requests)", [c for p in pairs[0:6] for c in window(*p)], True),
+            ):
+                if not wanted:
+                    continue
+                counts, secs = await details_timed(ib, wanted, together)
+                show(f"  {label}: {len(wanted)} request(s), rows {counts if len(counts) <= 6 else f'{sum(counts)} in all'}, {secs:.2f}s")
+                flush_errors(errors)
+        except TimeoutError:
+            show(f"  stopped: a request got no reply within {RAW_WAIT:g}s")
+            flush_errors(errors)
+        show()
+
+
+RAW = {
+    "balances": raw_balances,
+    "history": raw_history,
+    "history_edges": raw_history_edges,
+    "history_ibkr": raw_history_ibkr,
+    "options": raw_options,
+    "chain": raw_chain,
+    "ids": raw_ids,
+}
 
 
 async def raw(what: str, symbols: list[str]) -> int:

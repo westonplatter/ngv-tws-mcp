@@ -4,9 +4,10 @@ import asyncio
 import json
 from typing import Any
 
+import pytest
 from mcp import Client
 
-from ngv_tws_mcp import server
+from ngv_tws_mcp import contracts, server
 from tests.fake_ib import ACCOUNT, FakeIB
 
 
@@ -105,3 +106,77 @@ async def test_get_account_balances_retry_after_timeout_is_readable_then_answers
     is_error, out = await call("get_account_balances", {"account": ACCOUNT})
     assert not is_error and [row["currency"] for row in out["balances"]] == ["BASE", "EUR", "USD"]
     assert wired.updates_for == [ACCOUNT]
+
+
+async def test_get_option_chain_defaults(wired: FakeIB, monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(contracts, "ID_FLOOR", 0.0)  # the fixture's 0.05 s timeout is below the floor; the fake answers at once
+    is_error, out = await call("get_option_chain", {"symbol": "MES"})
+    assert not is_error
+    rows = out["expirations"]
+    assert len(rows) == 6 and rows[0]["date"] == "20261211" and len(rows[0]["contracts"]) == 21
+    assert rows[0]["contracts"][10]["strike"] == "7200" and rows[0]["contracts"][10]["put_contract_id"] is None  # MS2E 7200: a call only
+    assert rows[0]["contracts"][10]["call_description"] == "MES (MS2E) Dec11'26 7200 Call Fut.Option(5) @CME"
+
+
+async def test_get_option_chain_unknown_class_is_readable(wired: FakeIB) -> None:
+    is_error, text = await call("get_option_chain", {"symbol": "CL", "trading_class": "ZZ"})
+    assert is_error and "CL has no option trading class ZZ on CLF7, CLG7, CLH7. Classes listed there: LO, LO2, XL2" in text
+
+
+async def test_get_option_chain_silent_chain_is_readable(wired: FakeIB) -> None:
+    wired.hang.add("reqSecDefOptParamsAsync")
+    is_error, text = await call("get_option_chain", {"symbol": "AAPL"})
+    assert is_error and "TWS did not send the option chain for AAPL within" in text and "Try again" in text
+
+
+async def test_get_option_chain_price_wait_fits_the_request_timeout(wired: FakeIB) -> None:
+    # The snapshot wait (4 s) is longer than the request timeout (0.05 s here): rows and a note, not a timeout.
+    wired.hang.add("reqTickersAsync")
+    is_error, out = await call("get_option_chain", {"symbol": "MES"})
+    assert not is_error and len(out["expirations"]) == 6 and "TWS sent no price" in out["note"]
+
+
+async def test_get_option_chain_is_registered_read_only() -> None:
+    tools = {t.name: t for t in await server.mcp.list_tools()}
+    assert tools["get_option_chain"].annotations is not None and tools["get_option_chain"].annotations.read_only_hint is True
+
+
+async def test_get_price_history_defaults(wired: FakeIB) -> None:
+    is_error, out = await call("get_price_history", {"symbol": "MES"})
+    assert not is_error
+    assert out["local_symbol"] == "MESZ6" and out["step"] == "ONE_DAY" and out["period"] == "ONE_MONTH" and out["count"] == 25
+    assert wired.history_asks == [("MESZ6", "1 M", "1 day", "TRADES", True, False)]
+
+
+async def test_get_price_history_ibkr_inputs(wired: FakeIB) -> None:
+    args = {"symbol": "SPX", "security_type": "IND", "step": "ONE_HOUR", "step_count": 5, "outside_rth": True}
+    is_error, out = await call("get_price_history", args)
+    assert not is_error and out["count"] == 5 and out["bars"][0]["time"].endswith("+00:00")
+    assert wired.history_asks == [("SPX", "18000 S", "1 hour", "TRADES", False, False)]
+
+
+async def test_get_price_history_bad_what_names_the_three(wired: FakeIB) -> None:
+    is_error, text = await call("get_price_history", {"symbol": "AAPL", "what": "BID"})
+    assert is_error and all(name in text for name in ("TRADES", "MIDPOINT", "OPTION_IMPLIED_VOLATILITY"))
+    assert wired.history_asks == []
+
+
+async def test_get_price_history_period_and_step_count_is_readable(wired: FakeIB) -> None:
+    is_error, text = await call("get_price_history", {"symbol": "AAPL", "period": "ONE_WEEK", "step_count": 3})
+    assert is_error and "exactly one of period and step_count" in text
+
+
+async def test_get_price_history_unknown_month_is_readable(wired: FakeIB) -> None:
+    is_error, text = await call("get_price_history", {"symbol": "MES", "month": "Z9"})
+    assert is_error and "MES has no contract for Z9" in text
+
+
+async def test_get_price_history_tws_refusal_is_readable(wired: FakeIB) -> None:
+    is_error, text = await call("get_price_history", {"symbol": "SPX", "security_type": "IND", "what": "MIDPOINT"})
+    assert is_error and "TWS error 162" in text
+
+
+async def test_get_price_history_times_out_readably(wired: FakeIB) -> None:
+    wired.hang.add("reqHistoricalDataAsync")
+    is_error, text = await call("get_price_history", {"symbol": "AAPL"})
+    assert is_error and "did not answer the price history request within 0.05 seconds" in text
