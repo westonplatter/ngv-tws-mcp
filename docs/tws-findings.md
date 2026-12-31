@@ -322,11 +322,20 @@ assumption: it needs every month read.
 
 ## Option quotes
 
-Probed on Thursday 2026-12-31 between 00:25 and 01:05 New York time (`raw
+Probed on Thursday 2026-12-31 between 00:25 and 01:30 New York time (`raw
 options`, `raw quotes`, and one-off timing scripts): futures and futures
 options were in their overnight session, US stock options were closed. MES,
 CL, ES and ZC options stand for the open market, AAPL options for the closed
 one. The stock-option regular session is still owed.
+
+Nothing here was measured between 00:38 and 00:54: paper TWS had no market
+data then (see "When TWS goes silent" below). The snapshot and stream
+timings were taken before that window and again after it, and agreed.
+
+**Market data type.** Every result is under data type 1 (live), the
+server's default, unless its row says otherwise: the tickers reported type 1,
+or no type at all on a line that never ticked. The one exception is the
+frozen-data row (type 2).
 
 Every instrument was served live (data type 1): MES, CL, ES, ZC, GC, NQ, ZN,
 6E, NG, RTY, YM, SI and AAPL, and their options. Asking for delayed data
@@ -348,9 +357,12 @@ Every instrument was served live (data type 1): MES, CL, ES, ZC, GC, NQ, ZN,
 | 7. Other Greeks without model ones  | Never: on every line with no model Greeks, bid, ask and last Greeks were absent too, on every line looked at. With model Greeks, bid and ask Greeks were present as well.                                                                                                                                                                                                                                                           | Only model Greeks are read.                                                                                                                                                                                          |
 | 8. Open interest, tick 101          | Arrived within 5 s for CL, ES and AAPL (call side for a call); MES sent 0.                                                                                                                                                                                                                                                                                                                                                          | Left out of v1.                                                                                                                                                                                                      |
 | 9. Qualifying                       | Six contracts 0.56 s (0.66 s ZC); forty 1.46 s for futures options, 1.5 to 3.9 s for AAPL. One contract-details request with no right returns the call and the put.                                                                                                                                                                                                                                                                 | One request per strike, both rights, through the chain tool's bounded fan-out.                                                                                                                                       |
-| The underlying on a stream          | A future answered with bid, ask, last and close in 0.15 to 0.26 s. AAPL, closed, in 0.1 to 0.6 s on a stream, against 11.4 to 11.9 s for a snapshot.                                                                                                                                                                                                                                                                                | The underlying gets one streaming line beside the options.                                                                                                                                                           |
+| The underlying on a stream          | A future answered with bid, ask, last and close in 0.15 to 0.26 s. AAPL stock, options closed, answered in 0.1 to 0.6 s on a stream at 00:29 and 00:56 (its overnight session is served on this account), against 11.4 to 11.9 s for a snapshot; at 01:15 its stream sent nothing in 10 s.                                                                                                                                          | The underlying gets one streaming line beside the options.                                                                                                                                                           |
 | Units on a magnified root           | ZC (`priceMagnifier` 100): asked for chain strike 443, the contract comes back with strike 4.43. Model Greeks are in dollars: `undPrice` is a hundredth of the future's ticker price, and `optPrice` a hundredth of the option's own quote. The option's ticker `bid`, `ask` and `close` are in cents, as the future's are: on six of six ZC contracts at 01:00 `optPrice` times 100 sat inside or just above the bid and ask.      | Prices are returned as TWS quotes them; strike, `underlying_price` and Greeks in strike units; `price_magnifier` and a note say so. Computed Greeks divide the mid first.                                            |
 | Greek units                         | MES, seven days out, at the money: TWS's vega within 3% and its theta within 7% of Black-76 per volatility point and per calendar day.                                                                                                                                                                                                                                                                                              | Vega per volatility point, theta per calendar day, as the computed fallback.                                                                                                                                         |
+| A contract by its id alone          | A contract-details request giving only a conId answered with that one contract, for an option, a future and a stock (MES, CL, ZC, AAPL). An id TWS does not know: nothing, with error 200, in 0.06 s. An option's details name its underlying (`underConId`, `underSymbol`, `underSecType`) and carry `priceMagnifier` (ZC: 100). A stream opened on the contracts built this way ticked as usual.                                  | `contract_ids` are resolved this way, then each distinct underlying the same way. An id that is not an option is an error; an unknown id is named in `skipped`.                                                      |
+| A contract that never ticks         | Two MES options (a February MS3E put and call, 200 points apart) sent no tick and no error in 16 s on a stream, twice, two minutes apart, while the other two lines of the same request had prices and model Greeks inside 1 s. A held MES put did the same for the positions probe. Cause unknown.                                                                                                                                 | The row comes back with null prices and Greeks and a note.                                                                                                                                                           |
+| Model Greeks later than the wait    | One request of 40 lines across the whole strike range of the January MS3E expiry had model Greeks on 8 of 40 after 4 s; 22 rows were computed and 10 had no mid. Twelve of those contracts, asked again a minute later, all had model Greeks in 2 s. Seven other requests of 38 to 40 lines had them on every line, or on all but the two that never tick.                                                                          | The computed fallback covers it. `TWS_SNAPSHOT_TIMEOUT` can be raised; the default stays 4 s.                                                                                                                        |
 
 ### Compared with the hosted IBKR connector
 
@@ -360,35 +372,52 @@ an empty object for each of two MES option contracts, in the batch form and
 the single form, as it did on 2026-12-19. So only its published schema was
 read; its output was not seen.
 
-**Hazard.** Within a minute of those two calls, paper TWS stopped sending
-market data to every API client: snapshots and streams got no tick from
-about 00:40 to after 00:52, while contract details and chains still answered.
-Data was back at 00:56 without anything being restarted. The
-connector and the TWS login appear to compete for one market data session.
-Do not call the connector's market data tools while a TWS probe or another
-agent depends on TWS market data. Seen once; the cause is inferred from the
-timing.
+The connector nests the Greeks; ours are flat, with names the positions and
+risk tools share (Weston, 2026-12-31). The mapping, pinned by
+`test_option_quotes_pin_the_ibkr_connector_fields`:
 
-| Connector market data name                                  | Ours                                                                           | Outcome                                                                             |
-| ----------------------------------------------------------- | ------------------------------------------------------------------------------ | ----------------------------------------------------------------------------------- |
-| `bid_ask`                                                   | `bid`, `ask`, and `mid`                                                        | Flat, as our `get_price_snapshot`. The connector's inner shape is unseen.           |
-| `last`                                                      | `last`, a number                                                               | The connector's is an object with a timestamp and flags; unseen.                    |
-| `implied_vol`                                               | `implied_vol`                                                                  | Same name, a fraction. TWS's model IV, or the IV solved from the mid when computed. |
-| `option_greeks` (delta, gamma, theta, vega, `option_price`) | `option_greeks` with the same five keys                                        | Same names. The connector's theta and vega units are unseen; ours are TWS's.        |
-| `option_midpoint_iv`                                        | none                                                                           | Left out: TWS has no such tick. Needs Weston's agreement.                           |
-| `prior_close`                                               | `close`                                                                        | Our `get_price_snapshot`'s name.                                                    |
-| `option_open_interest`, `option_volume`, the rest           | none                                                                           | Left out of v1.                                                                     |
-| `contract_id`, `contract_id_exs` (inputs)                   | `symbol`, `expiry`, `strikes`, `right`, `month`, `trading_class`               | Ours on purpose: the brief's inputs. Rows carry `contract_id` to join the chain.    |
-| none                                                        | `greeks_source`, `underlying_price`, `note`, `skipped`, `price_magnifier`, ... | Ours on purpose: the brief asks for the Greeks source and the underlying price.     |
+| Connector market data name                         | Ours                                                                                   | Outcome                                                                                       |
+| -------------------------------------------------- | -------------------------------------------------------------------------------------- | --------------------------------------------------------------------------------------------- |
+| `bid_ask`                                          | `bid`, `ask`, and `mid`                                                                | Flat, as our `get_price_snapshot`. The connector's inner shape is unseen.                     |
+| `last`                                             | `last`, a number                                                                       | The connector's is an object with a timestamp and flags; unseen.                              |
+| `implied_vol`                                      | `iv`                                                                                   | Renamed. A fraction. TWS's model IV, or the IV solved from the mid when computed.             |
+| `option_greeks.delta`, `.gamma`, `.theta`, `.vega` | `delta`, `gamma`, `theta`, `vega`                                                      | Same names, flat on the row. The connector's theta and vega units are unseen; ours are TWS's. |
+| `option_greeks.option_price`                       | `model_price`                                                                          | Renamed. TWS's model price for `tws`; the price the solved IV reproduces for `computed`.      |
+| `option_midpoint_iv`                               | none                                                                                   | Not available from TWS: it has no such tick. Needs Weston's agreement.                        |
+| `prior_close`                                      | `close`                                                                                | Our `get_price_snapshot`'s name.                                                              |
+| `option_open_interest`, `option_volume`, the rest  | none                                                                                   | Left out of v1.                                                                               |
+| `contract_id`, `contract_id_exs` (inputs)          | `contract_ids`, or `symbol`, `expiry`, `strikes`, `right`, `month`, `trading_class`    | Both ways in (Weston, 2026-12-31): ids as the connector, or the brief's inputs.               |
+| none                                               | `greeks_source`, `underlying_price`, `note`, `skipped`, and each row's identity fields | Ours on purpose: the brief asks for the Greeks source and the underlying price.               |
+
+### When TWS goes silent
+
+On 2026-12-31 from about 00:38 to 00:54 New York time (05:38 to 05:54 UTC)
+paper TWS sent no market data to any API client.
+
+| What          | Seen                                                                                                                                                                                    |
+| ------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Symptom       | Snapshots and streams got no tick and no error code, for futures, stocks and options alike. Contract details, option chains and account reads still answered.                           |
+| Cause         | A session of the live account was opened elsewhere (the IBKR phone app). A paper account borrows the live user's market data, and IBKR serves it to one session at a time.              |
+| Fix           | Log out of the live session. Closing the app was not enough, and restarting TWS alone did not bring the data back.                                                                      |
+| Also at 00:38 | Two calls to the hosted connector's `get_price_snapshot`, seconds before the silence began. They may have contributed; that is not proven, and the live session is the confirmed cause. |
+
+The rule that follows: make no call to the connector's price tools while a
+probe or another session depends on TWS market data. A tool cannot tell this
+silence from a closed market: both are a line that never ticks.
 
 Not settled by this probe:
 
 - **Delayed data.** Whether a delayed option has a bid and ask, and whether
   model Greeks arrive for it. Nothing on this account is served delayed.
-- **The streaming line limit.** A call holds at most 41 lines for at most
-  4 s. What TWS does near its limit (100 lines by default) was not provoked.
+- **The streaming line limit.** A call holds at most 40 option lines and one
+  per underlying, for at most 4 s. What TWS does near its limit (100 lines by
+  default) was not provoked. Forty contract ids on forty underlyings would be
+  80 lines.
 - **Early exercise.** Deep in-the-money American options, where the computed
   fallback is weakest, were not probed.
+- **A strike one class lacks.** When two classes list a date and only one
+  has a strike, the other class is simply absent from the rows; `skipped`
+  names a strike only when no class has it.
 - **Stock options in the regular session.** Owed after 09:30 New York time:
   whether model Greeks arrive in time, and computed against TWS Greeks for a
   stock (Black-Scholes, where dividends and early exercise matter).
@@ -399,17 +428,21 @@ Not settled by this probe:
 ### The tools on paper
 
 `get_option_chain` and `get_option_quotes` called through the MCP client on
-2026-12-31 between 00:45 and 01:05 New York time, futures open.
+2026-12-31 between 00:56 and 01:30 New York time, futures open.
 
-| Check                              | Result                                                                                                                                                                                                                                                    |
-| ---------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `get_option_chain`, futures        | MES, ES, ZC, and CL with a month: every row has strikes, and every contract a contract id and a description. In 2.4 to 4.2 s for the default window, 5.4 and 7.3 s for 19 strikes a row (MES, CL). This settles the futures half left open on 2026-12-19. |
-| `get_option_chain`, AAPL, closed   | Expirations but no strikes: the underlying's snapshot takes 11 to 12 s when closed, longer than the 4 s wait. Owed in the regular session.                                                                                                                |
-| `get_option_quotes`, three strikes | MES and ZC, both rights: six rows, all `greeks_source` `tws`, in 1.2 to 2.1 s, the same on an immediate repeat. CL in 1.7 to 3.4 s. ES, one put: 1.3 s.                                                                                                   |
-| `get_option_quotes`, 19 strikes    | 38 rows, all `tws`, every `underlying_price` set, in 4.5 to 4.9 s (MES and CL, twice each).                                                                                                                                                               |
-| Joining the chain                  | Contract ids and descriptions equal the chain's on every row (MES, CL, ZC six of six; ES one of one). Strikes were passed as the chain's strings.                                                                                                         |
-| A strike with no contract          | CL and AAPL: named in `skipped` once for each right; the other rows are returned.                                                                                                                                                                         |
-| AAPL, closed                       | Six rows in 5 to 5.8 s with `close` and `underlying_price`; null Greeks with the reason on all six, or TWS Greeks on the few lines that got them.                                                                                                         |
+| Check                              | Result                                                                                                                                                                                                                                                        |
+| ---------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `get_option_chain`, futures        | MES, ES, ZC, and CL with a month: every row has strikes, and every contract a contract id and a description. In 2.4 to 4.2 s for the default window, 5.4 and 7.3 s for 19 strikes a row (MES, CL). This settles the futures half left open on 2026-12-19.     |
+| `get_option_chain`, AAPL, closed   | Expirations but no strikes: the underlying's snapshot takes 11 to 12 s when closed, longer than the 4 s wait. Owed in the regular session.                                                                                                                    |
+| `get_option_quotes`, three strikes | MES and ZC, both rights: six rows, all `greeks_source` `tws`, in 1.2 to 2.1 s, the same on an immediate repeat. CL in 1.7 to 3.4 s. ES, one put: 1.3 s.                                                                                                       |
+| `get_option_quotes`, 19 strikes    | 38 rows, all `tws`, every `underlying_price` set, in 4.5 to 4.9 s (MES and CL, twice each).                                                                                                                                                                   |
+| Joining the chain                  | Contract ids and descriptions equal the chain's on every row (MES, CL, ZC six of six; ES one of one). Strikes were passed as the chain's strings.                                                                                                             |
+| A strike with no contract          | CL and AAPL: named in `skipped` once for each right; the other rows are returned.                                                                                                                                                                             |
+| AAPL, closed                       | Six rows in 5 to 5.8 s with `close` and `underlying_price`; null Greeks with the reason on all six, or TWS Greeks on the few lines that got them.                                                                                                             |
+| Two classes on one date            | CL, 2027-01-14, no `trading_class`: LO rows on CLG7 and XL2 rows on CLH7 in one answer, each with its own class, description and `underlying_price`, in 1.9 s. With `trading_class`: that class only.                                                         |
+| By `contract_ids`                  | Five ids from the chain across CL, MES and ZC: five rows in the order given, each with its own symbol, expiry, underlying and magnifier, in 2.3 to 3.3 s. Six MES contracts by id and by symbol gave the same identity fields on six of six.                  |
+| Bad `contract_ids`                 | An unknown id beside a good one: one row, one entry in `skipped`. Only unknown ids, or ids with a symbol as well: a readable error, in under 1 s.                                                                                                             |
+| Far from the money                 | MES and CL, 15 to 40 contracts spread over the whole listed strike range, ten expiries: on nine of them TWS model Greeks on every row but two (the contracts that never tick), with or without a bid and ask, in 4.2 to 6.7 s. The tenth got them on 8 of 40. |
 
 Computed against TWS Greeks, same contract and moment, computed from the mid
 and TWS's underlying price (computed minus TWS, as a share of TWS):

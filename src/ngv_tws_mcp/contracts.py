@@ -649,12 +649,9 @@ def parse_right(right: str | None) -> tuple[str, ...]:
 class OptionSet:
     """What one get_option_quotes request resolved to: the contracts TWS has, and the ones it does not."""
 
-    symbol: str
-    expiry: str
-    under: Contract | None  # the future or stock the options settle into; None if TWS names a future it does not list
-    magnifier: int  # the underlying's priceMagnifier: TWS quotes prices this many times the strike's unit (ZC: 100)
-    found: list[ContractDetails]  # by strike, calls before puts
-    skipped: list[dict[str, str]]  # strike, right and the reason, for each contract asked for and not found
+    found: list[ContractDetails]  # by class, then strike, calls before puts; or in the order the ids were given
+    underlyings: dict[int, Contract]  # by an option's underConId: the future or stock it settles into, where TWS lists it
+    skipped: list[dict[str, Any]]  # what was asked for and not found (strike and right, or contract_id), with the reason
 
 
 @dataclass
@@ -662,7 +659,7 @@ class _Picked:
     """The contracts kept so far, the ones dropped, and why nothing may be left."""
 
     found: list[ContractDetails]
-    skipped: list[dict[str, str]]
+    skipped: list[dict[str, Any]]
     late: bool = False
     codes: tuple[int, ...] = ()
 
@@ -693,25 +690,17 @@ def _is_option(d: ContractDetails, expiry: str, month: ContractDetails | None) -
 
 
 def _pick_strike(picked: _Picked, strike: float, rights: tuple[str, ...], rows: list[ContractDetails]) -> None:
-    """Keep the one contract per right at a strike. Several classes are kept for _one_class to refuse; several in one class are skipped."""
+    """Keep the one contract per right and class at a strike. Every class listing it is kept; several in one class are skipped."""
     for right in rights:
         side = [d for d in rows if d.contract and d.contract.right == right]
         if not side:
             _skip(picked, strike, (right,), "TWS lists no contract at that strike on that date.")
-        elif len(side) > 1 and len({d.contract.tradingClass for d in side if d.contract}) == 1:
-            _skip(picked, strike, (right,), "TWS lists several contracts at that strike, date and class; none is chosen for you.")
-        else:
-            picked.found += side
-
-
-def _one_class(sym: str, expiry: str, rows: list[ContractDetails]) -> None:
-    """Refuse to choose between option classes, or between futures, that list the same date."""
-    classes = sorted({(d.contract.tradingClass, d.underSymbol) for d in rows if d.contract})
-    if len({tc for tc, _ in classes}) > 1:
-        names = ", ".join(f"{tc} (on {under})" if under else tc for tc, under in classes)
-        raise ContractError(f"{sym} lists {expiry} in several option classes: {names}. Pass trading_class.")
-    if len(classes) > 1:
-        raise ContractError(f"{sym} {classes[0][0]} {expiry} settles into several underlyings: {', '.join(u for _, u in classes)}. Pass month.")
+        for tc in sorted({d.contract.tradingClass for d in side if d.contract}):
+            same = [d for d in side if d.contract and d.contract.tradingClass == tc]
+            if len(same) > 1:
+                _skip(picked, strike, (right,), f"TWS lists several contracts at that strike and date in class {tc}; none is chosen for you.")
+            else:
+                picked.found += same
 
 
 def _nothing_found(sym: str, expiry: str, wanted: str, month: ContractDetails | None, picked: _Picked, seconds: float | None) -> str:
@@ -723,6 +712,14 @@ def _nothing_found(sym: str, expiry: str, wanted: str, month: ContractDetails | 
     strikes = ", ".join(dict.fromkeys(row["strike"] for row in picked.skipped))
     on = f" that settle into {_name(month.contract)}" if month and month.contract else ""
     return f"TWS lists no {what} expiring {expiry}{on} at strike {strikes}. Use get_option_chain for the expirations and strikes it does list."
+
+
+def _too_many(found: list[ContractDetails]) -> str:
+    classes = sorted({d.contract.tradingClass for d in found if d.contract})
+    return (
+        f"That is {len(found)} contracts across the option classes {', '.join(classes)}; one call quotes at most {MAX_QUOTED}. "
+        "Pass trading_class, or ask for fewer strikes or one right."
+    )
 
 
 async def resolve_options(  # noqa: PLR0913 - the session, the tool's six inputs and the time allowed
@@ -744,7 +741,8 @@ async def resolve_options(  # noqa: PLR0913 - the session, the tool's six inputs
     readable message, only when nothing is left to quote, or more than MAX_QUOTED contracts are asked for.
 
     month keeps only the options that settle into that future. With no trading_class, a date that more than
-    one class lists (CL's LO and XL2 on one day) is an error naming them, never a silent choice.
+    one class lists (CL's LO and XL2 on one day) returns the contracts of every class, each counted against
+    MAX_QUOTED.
     """
     sym = normalize_symbol(symbol)
     rights, date_, ks = parse_right(right), parse_expiry(expiry), parse_strikes(strikes)
@@ -768,11 +766,84 @@ async def resolve_options(  # noqa: PLR0913 - the session, the tool's six inputs
             _pick_strike(picked, k, rights, [d for d in rows if _is_option(d, date_, chosen)])
     if not picked.found:
         raise ContractError(_nothing_found(sym, date_, wanted, chosen, picked, seconds))
-    _one_class(sym, date_, picked.found)
-    under: Contract | None = root
-    if root.secType == "FUT":  # the future these options settle into, which need not be the one the requests were built on
-        under = next((d.contract for d in months if d.contract and d.contract.conId == picked.found[0].underConId), None)
-    return OptionSet(sym, date_, under, magnifier, picked.found, picked.skipped)
+    if len(picked.found) > MAX_QUOTED:
+        raise ContractError(_too_many(picked.found))
+    found = sorted(picked.found, key=lambda d: (d.contract.tradingClass, d.contract.strike, d.contract.right) if d.contract else ("", 0.0, ""))
+    return OptionSet(found, _settle_into(root, months, found), picked.skipped)
+
+
+def _settle_into(root: Contract, months: list[ContractDetails], found: list[ContractDetails]) -> dict[int, Contract]:
+    """Each option's underlying by underConId: the futures they settle into (not always the one asked on), or the stock."""
+    if root.secType != "FUT":
+        return {d.underConId: root for d in found}
+    by_id = {d.contract.conId: d.contract for d in months if d.contract}
+    return {d.underConId: by_id[d.underConId] for d in found if d.underConId in by_id}
+
+
+def parse_contract_ids(contract_ids: Any) -> list[int]:
+    """The contract ids asked for, as whole numbers, in the order given and without repeats."""
+    if isinstance(contract_ids, (str, int)):
+        contract_ids = [contract_ids]
+    try:
+        ids = list(dict.fromkeys(int(str(i).strip()) for i in contract_ids))
+    except (TypeError, ValueError):
+        raise ContractError("Cannot read contract_ids. Give a list of option contract ids, as get_option_chain returns them.") from None
+    if not ids or any(i <= 0 for i in ids):
+        raise ContractError("Give at least one contract id, each a positive whole number, as get_option_chain returns them.")
+    if len(ids) > MAX_QUOTED:
+        raise ContractError(f"{len(ids)} contract ids were given; one call quotes at most {MAX_QUOTED}.")
+    return ids
+
+
+def _id_gap(con_id: int, rows: list[ContractDetails] | None, codes: set[int] | None) -> str | None:
+    """Why a contract id cannot be quoted, or None when it is an option. An id that is something else raises."""
+    if rows is None and codes is not None:
+        return f"TWS refused the request for this contract id (error {', '.join(str(c) for c in sorted(codes)) or 'no code'})."
+    if rows is None:
+        return "TWS did not answer for this contract id in time."
+    c = rows[0].contract if rows else None
+    if c is None:
+        return "TWS lists no contract with that id."
+    if c.secType not in ("OPT", "FOP") or c.right not in ("C", "P"):
+        raise ContractError(f"Contract id {con_id} is {_name(c)} ({c.secType}), not an option. Give option contract ids, as get_option_chain returns them.")
+    return None
+
+
+async def resolve_option_ids(ib: Any, contract_ids: Any, seconds: float | None = None) -> OptionSet:
+    """The option contracts behind chosen contract ids, and the underlying of each, for get_option_quotes and held positions.
+
+    Paper TWS (2026-12-31): a contract-details request that gives only a conId answers with that one contract,
+    for an option, a future and a stock alike, and an id TWS does not know answers with error 200. An option's
+    details name its underlying (underConId, underSymbol, underSecType) and carry priceMagnifier.
+
+    The ids may belong to different underlyings and expiries. An id that is not an option (OPT or FOP) fails
+    the call, since the caller picked the wrong thing. An id TWS does not know, refuses, or does not answer for
+    within seconds is named in skipped; the call fails only when nothing is left. An underlying TWS does not
+    send in time is left out of underlyings, and the quotes then rest on TWS's own underlying price.
+    """
+    ids = parse_contract_ids(contract_ids)
+    loop = asyncio.get_running_loop()
+    end = None if seconds is None else loop.time() + seconds
+    answers, refused = await _details_within(ib, [Contract(conId=i) for i in ids], seconds)
+    picked = _Picked([], [], codes=tuple(sorted({code for codes in refused.values() for code in codes})))
+    for i, (con_id, rows) in enumerate(zip(ids, answers, strict=True)):
+        picked.late = picked.late or (rows is None and i not in refused)
+        reason = _id_gap(con_id, rows, refused.get(i))
+        if reason is None and rows:
+            picked.found.append(rows[0])
+        else:
+            picked.skipped.append({"contract_id": con_id, "reason": reason})
+    if not picked.found:
+        if picked.late:
+            raise ContractError(f"TWS did not send the contracts for those ids within {round(seconds or 0, 2):g} seconds. Try again.")
+        if picked.codes:
+            raise ContractError(f"TWS refused the requests for those contract ids (error {', '.join(str(c) for c in picked.codes)}).")
+        raise ContractError("TWS lists no contract for any of those ids. Use the contract ids get_option_chain returns.")
+    under_ids = list(dict.fromkeys(d.underConId for d in picked.found if d.underConId))
+    left = None if end is None else max(end - loop.time(), 0.0)
+    unders, _ = await _details_within(ib, [Contract(conId=i) for i in under_ids], left)
+    underlyings = {i: rows[0].contract for i, rows in zip(under_ids, unders, strict=True) if rows and rows[0].contract}
+    return OptionSet(picked.found, underlyings, picked.skipped)
 
 
 @dataclass

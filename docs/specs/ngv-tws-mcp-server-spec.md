@@ -40,7 +40,7 @@ Ten tools, all read-only. Where a tool does the same job as one in the hosted IB
 | `get_price_history`     | yes                         | symbol, month, IBKR's step, period or step_count, outside_rth, security_type and exchange, what (trades, midpoint, IV) | OHLCV bars, or the option IV history for the underlying                                                                                  |
 | `get_account_positions` | yes                         | symbol (optional)                                                                                                      | Every position: quantity, average cost, market price and value, unrealized P&L, per-contract Greeks and position Greeks                  |
 | `get_option_chain`      | no                          | symbol, month (futures), trading_class, max_expiries, strikes_around_atm                                               | Expirations grouped by trading class with days to expiry, strikes centred on the underlying price, multiplier                            |
-| `get_option_quotes`     | no                          | symbol, expiry, strikes, right (C, P or both), month, trading_class                                                    | Per contract: bid, ask, mid, last, IV, delta, gamma, theta, vega, underlying price                                                       |
+| `get_option_quotes`     | no                          | symbol, expiry, strikes, right (C, P or both), month, trading_class; or contract_ids                                   | Per contract: bid, ask, mid, last, IV, delta, gamma, theta, vega, underlying price                                                       |
 | `get_portfolio_risk`    | no                          | none                                                                                                                   | Net delta, gamma, theta and vega per underlying and in total, in contracts and in dollars                                                |
 
 IBKR's other four tools (`get_portfolio_allocation`, `get_orders`, `get_trades`, `get_order_instructions`) are not in v1. If both servers are on at once, Claude keeps them apart by server name, so matching tool names don't clash.
@@ -76,7 +76,7 @@ Other rules:
 - It listens only to Claude on the same Mac over stdio. No network port is opened.
 - It uses its own API client id (17 by default), so it never collides with other API apps.
 - No credentials are stored; TWS holds the login.
-- Market data requests are snapshots, so it does not hold streaming lines that count against IB's market data line limit. The one exception is `get_option_quotes`: TWS sends model Greeks on a snapshot only as it ends, about 11 seconds in, so that tool opens one streaming line per contract (41 at most), reads them for at most `TWS_SNAPSHOT_TIMEOUT` seconds, and cancels every line before it answers, on success, error or timeout.
+- Market data requests are snapshots, so it does not hold streaming lines that count against IB's market data line limit. The one exception is `get_option_quotes`: TWS sends model Greeks on a snapshot only as it ends, about 11 seconds in, so that tool opens one streaming line per contract (40 at most) and one per underlying, reads them for at most `TWS_SNAPSHOT_TIMEOUT` seconds, and cancels every line before it answers, on success, error or timeout.
 
 ## Architecture and iteration
 

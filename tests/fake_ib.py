@@ -78,6 +78,8 @@ ONE_SIDED: dict[tuple[str, str, float], str] = {("MS2E", "20261211", 7200.0): "C
 # Option conIds are handed out at run time, one per (class, expiry, strike, right), continuing the anonymized
 # series 100 past its first value; no literal beyond the scanner's allowlist is needed.
 OPTION_IDS: dict[tuple[str, str, float, str], int] = {}
+# Every option's details by conId, as handed out, so a contract-details request that gives only a conId can answer.
+OPTIONS_BY_ID: dict[int, ContractDetails] = {}
 
 
 def option_con_id(tc: str, expiry: str, strike: float, right: str) -> int:
@@ -129,15 +131,18 @@ def _option(wanted: Contract, mult: str, right: str, under: ContractDetails | No
     month = CONTRACT_MONTHS.get((tc, expiry), expiry[:6])
     uc = under.contract if under else None
     at, zone = EXPIRY_TIMES.get(wanted.exchange, ("", ""))
-    return ContractDetails(
+    details = ContractDetails(
         contract=c,
         contractMonth=month,
         underConId=uc.conId if uc else 0,
         underSymbol=uc.localSymbol if uc else "",
+        underSecType=uc.secType if uc else "",
         priceMagnifier=magnifier if under else 0,
         lastTradeTime=at,
         timeZoneId=zone,
     )
+    OPTIONS_BY_ID[c.conId] = details
+    return details
 
 
 def extra_options(wanted: Contract, extras: list[tuple[str, str]]) -> list[ContractDetails]:
@@ -263,6 +268,9 @@ class FakeIB:
         self.silent_chains: set[int] = set()  # underlying conIds whose chain request never answers
         self.silent_option_classes: set[str] = set()  # option trading classes whose contract details never answer
         self.option_requests: list[Contract] = []  # every option contract-details request, in order
+        self.id_requests: list[int] = []  # every contract-details request that gave only a conId, in order
+        self.silent_ids: set[int] = set()  # conIds whose contract details never answer
+        self.id_refusals: dict[int, int] = {}  # conId -> error code TWS refuses with
         self.option_refusals: dict[tuple[str, str, float], int] = {}  # (class, expiry, chain strike) -> error code TWS refuses with
         self.option_extras: dict[tuple[str, str, float], list[tuple[str, str]]] = {}  # more contracts there: (right, multiplier)
         self.option_noise: list[tuple[int, int]] = []  # (reqId, code) errors for other requests, sent before each option answer
@@ -414,6 +422,8 @@ class FakeIB:
 
     async def _contract_details(self, req_id: int, contract: Contract) -> list[ContractDetails]:
         await self._maybe_hang("reqContractDetailsAsync")
+        if contract.conId and not contract.symbol:
+            return await self._details_by_id(req_id, contract)
         if contract.secType not in ("FOP", "OPT"):
             self.requests.append(contract)
             return list(CONTRACT_DETAILS.get((contract.secType, contract.symbol, contract.exchange), []))
@@ -430,6 +440,19 @@ class FakeIB:
         if not found:
             self.errorEvent.emit(req_id, 200, "No security definition has been found for the request", contract)
         return found
+
+    async def _details_by_id(self, req_id: int, contract: Contract) -> list[ContractDetails]:
+        """By conId alone, as paper TWS answers it (2026-12-31): that one contract, or error 200."""
+        self.id_requests.append(contract.conId)
+        if contract.conId in self.silent_ids:
+            await asyncio.Event().wait()
+        if contract.conId in self.id_refusals:
+            self.errorEvent.emit(req_id, self.id_refusals[contract.conId], "refused", contract)
+            return []
+        one = OPTIONS_BY_ID.get(contract.conId) or _underlying(contract.conId)
+        if one is None:
+            self.errorEvent.emit(req_id, 200, "No security definition has been found for the request", contract)
+        return [one] if one else []
 
     async def reqSecDefOptParamsAsync(self, symbol: str, exchange: str, sec_type: str, con_id: int) -> list[OptionChain]:
         await self._maybe_hang("reqSecDefOptParamsAsync")

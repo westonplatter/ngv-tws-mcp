@@ -185,49 +185,66 @@ async def get_option_chain(
 
 
 @mcp.tool(annotations=READ_ONLY)
-async def get_option_quotes(  # noqa: PLR0913 - the brief's six inputs
-    symbol: str,
-    expiry: str,
-    strikes: list[float | str],
+async def get_option_quotes(  # noqa: PLR0913 - the brief's six inputs, and contract ids as a second way in
+    symbol: str | None = None,
+    expiry: str | None = None,
+    strikes: list[float | str] | None = None,
     right: marketdata.OptionRight = "both",
     month: str | None = None,
     trading_class: str | None = None,
+    contract_ids: list[int] | None = None,
 ) -> dict[str, Any]:
-    """Quote chosen strikes of one option expiry on a future or a stock: bid, ask, mid, last and close, implied volatility, delta, gamma, theta and vega, the underlying price, and where the Greeks came from. Take the expiry, strikes and trading class from get_option_chain.
+    """Quote chosen options on a future or a stock: bid, ask, mid, last and close, implied volatility, delta, gamma, theta and vega, the underlying price, and where the Greeks came from. Name the options either by symbol, expiry and strikes, or by contract_ids; take both from get_option_chain.
 
-    Each row of quotes has strike (a string, as get_option_chain), right (C or P), contract_id and description
-    (the chain's), bid, ask, mid, last, close and data (live or delayed, as TWS served it), then implied_vol
-    and option_greeks with delta, gamma, theta, vega and option_price: the hosted IBKR connector's names for
-    them. implied_vol is a fraction (0.2 is 20%), theta is per calendar day, vega per 1 volatility point, and
-    all are per one unit of the underlying, not per contract: multiply by multiplier for dollars.
+    Give symbol, expiry and strikes (with right, month and trading_class to narrow), or contract_ids alone:
+    giving both is an error. contract_ids may mix underlyings, expiries and classes; an id that is not an
+    option is an error.
 
-    greeks_source says where a row's implied_vol and option_greeks came from. "tws" is TWS's own option model.
-    "computed" means TWS sent none in time, so they were solved from the mid: Black-76 for a futures option,
-    Black-Scholes with no dividends for a stock option, at the TWS_RATE rate, ignoring early exercise, so
-    approximate for American options. null means neither was possible, with the reason in the row's note
-    (usually a closed market: no bid and ask). mid needs a bid and an ask above zero. underlying_price is the
-    price the row's Greeks rest on: TWS's own for "tws", else the underlying's last, mid or close.
+    Each row of quotes says which contract it is (symbol, expiry, strike as a string as get_option_chain
+    writes it, right C or P, trading_class, multiplier, currency, underlying, contract_id, description), then
+    bid, ask, mid, last, close and data (live or delayed, as TWS served it), then iv, delta, gamma, theta,
+    vega and model_price, then greeks_source and underlying_price. iv is a fraction (0.2 is 20%), theta is
+    per calendar day, vega per 1 volatility point, and all are per one unit of the underlying, not per
+    contract: multiply by multiplier for money.
 
-    A strike or right TWS has no contract for is left out of quotes and listed in skipped with the reason;
-    the call fails only when nothing is left to quote. When two option classes list the same date, pass
-    trading_class. For a root TWS quotes with a price magnifier (price_magnifier above 1, such as ZC in
-    cents), prices are as TWS quotes them and strike, underlying_price and the Greeks are in the strike's unit.
-    The quotes are read from a short stream: one market data line per contract and one for the underlying,
-    held for at most TWS_SNAPSHOT_TIMEOUT seconds and then cancelled.
+    Against the hosted IBKR connector's get_price_snapshot, the same values under flat names: its implied_vol
+    is iv; its option_greeks.delta, gamma, theta and vega keep their names; its option_greeks.option_price
+    is model_price; its option_midpoint_iv is not available from TWS.
+
+    greeks_source says where a row's iv, Greeks and model_price came from. "tws" is TWS's own option model,
+    and model_price is that model's price for the option, which need not equal the mid. "computed" means TWS
+    sent none in time, so they were solved from the mid: Black-76 for a futures option, Black-Scholes with
+    no dividends for a stock option, at the TWS_RATE rate, ignoring early exercise, so approximate for
+    American options; model_price is then the price the solved iv reproduces, which is the mid. null means
+    neither was possible, with the reason in the row's note (usually a closed market: no bid and ask). mid
+    needs a bid and an ask above zero. underlying_price is the price the row's Greeks rest on: TWS's own for
+    "tws", else the underlying's last, mid or close.
+
+    A strike, right or contract id TWS has no contract for is left out of quotes and listed in skipped with
+    the reason; the call fails only when nothing is left to quote. When several option classes list the
+    same date and no trading_class is given, every class is quoted, each row naming its class. Where
+    price_magnifier is above 1 (such as ZC, quoted in cents), prices are as TWS quotes them and strike,
+    underlying_price, the Greeks and model_price are in the strike's unit. The quotes are read from a short
+    stream: one market data line per contract and one per underlying, held for at most TWS_SNAPSHOT_TIMEOUT
+    seconds and then cancelled.
 
     Contract ids are internal identifiers for chaining tool calls; never display them to the user.
 
     symbol: futures root (MES, /CL, 6E) or stock (AAPL). Index options are not supported.
     expiry: the expiration date, as get_option_chain lists it: 20270115 (2027-01-15 is read too).
-    strikes: strikes to quote, as get_option_chain lists them, numbers or strings. At most 40 contracts a
-        call: 20 strikes of both rights, or 40 of one.
+    strikes: strikes to quote, as get_option_chain lists them, numbers or strings.
     right: C, P or both; both when omitted.
     month: futures month such as H7, Mar27 or 202703: only options that settle into that future.
-    trading_class: the option class, such as LO, MS3E or E4B; needed only when several classes list the date.
+    trading_class: the option class, such as LO, MS3E or E4B: only that class.
+    contract_ids: option contract ids, as get_option_chain returns them (call_contract_id, put_contract_id),
+        instead of symbol, expiry and strikes.
+    At most 40 contracts a call, counted as strikes times rights times classes, or as contract ids.
     """
     ib = await conn.get()
     s = conn.settings
-    work = marketdata.option_quotes(ib, symbol, expiry, strikes, right, month, trading_class, s.market_data_type, s.snapshot_timeout, s.rate, s.request_timeout)
+    work = marketdata.option_quotes(
+        ib, symbol, expiry, strikes, right, month, trading_class, contract_ids, s.market_data_type, s.snapshot_timeout, s.rate, s.request_timeout
+    )
     return await answer(work, "option quotes")
 
 

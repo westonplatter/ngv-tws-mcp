@@ -160,9 +160,10 @@ checked on paper until one is added.
 | Model Greeks on an option snapshot versus a short stream                        | Settled 2026-12-31: a short stream; a snapshot ends after 11 s; [tws-findings.md](tws-findings.md)    |
 | `get_option_quotes` for stock options in the regular session                    | Owed: only closed AAPL was seen, where TWS sends closes and almost no Greeks                          |
 | `get_option_quotes` on delayed data                                             | Unverified: nothing on the paper account is served delayed any more                                   |
-| `get_option_quotes` holds streaming lines (41 at most, for 4 s at most)         | Needs Weston's agreement; the server spec is amended in the same PR. Line limit not provoked          |
+| `get_option_quotes` holds streaming lines (40 options and their underlyings)    | For 4 s at most. Needs Weston's agreement; server spec amended in the same PR. Limit not provoked     |
 | `option_midpoint_iv`, a field of the IBKR connector's snapshot                  | Left out: TWS has no such tick. Needs Weston's agreement                                              |
-| The IBKR connector's market data may silence paper TWS market data              | Seen once, 2026-12-31, for about 15 minutes; see [tws-findings.md](tws-findings.md)                   |
+| Paper TWS market data goes silent while a live session is open elsewhere        | Seen 2026-12-31: no ticks, no error. Log out of that session; [tws-findings.md](tws-findings.md)      |
+| `get_option_quotes`: a few contracts never tick; Greeks can take over 4 s       | Seen 2026-12-31 on MES; rows come back null or computed; [tws-findings.md](tws-findings.md)           |
 | Frozen data (`TWS_MARKET_DATA_TYPE=2`) for a closed market                      | One run gave closed AAPL options a bid, ask and model Greeks. Default stays 1; Weston's call          |
 | Snapshot behaviour when a market is fully closed                                | Seen 2026-12-19: futures close in 12 to 14 s or never; see [tws-findings.md](tws-findings.md)         |
 | `get_option_chain` in the regular session                                       | Futures windows, ids and descriptions seen 2026-12-31. Owed: AAPL, and today's expiry in the list     |

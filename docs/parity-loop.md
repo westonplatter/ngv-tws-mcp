@@ -72,6 +72,11 @@ IBKR's `get_option_data` returns contract structure only, with no prices or
 Greeks. Option prices come from its `get_price_snapshot`, given the option
 contracts `get_option_data` lists.
 
+`get_option_quotes` returns the Greeks flat, under names the positions and
+risk tools share. From IBKR's: `implied_vol` is `iv`; `option_greeks.delta`,
+`.gamma`, `.theta` and `.vega` keep their names; `option_greeks.option_price`
+is `model_price`; `option_midpoint_iv` is not available from TWS.
+
 ## 2. Call IBKR's tool
 
 Call it with the smallest input that shows the shape, using the instruments
@@ -90,11 +95,13 @@ you will test locally (MES, CL, AAPL).
 - **Vary the input when the shape might change.** A future against a stock,
   one result against many, a bad symbol.
 
-- **Its market data may silence TWS.** On 2026-12-31, two calls to the
-  connector's `get_price_snapshot` were followed by about 15 minutes in which
-  paper TWS sent no market data to any API client. Seen once. Call the
-  connector's market data tools when no probe or other session depends on TWS
-  market data, and check TWS afterwards.
+- **Keep its price tools away from a running TWS probe.** IBKR serves a
+  user's market data to one session at a time. On 2026-12-31 paper TWS sent
+  no ticks and no error for 16 minutes; the confirmed cause was a live
+  session opened elsewhere, and two connector `get_price_snapshot` calls at
+  the same minute are not ruled out. Call the connector's price tools only
+  when no probe or other session depends on TWS market data, and check TWS
+  afterwards. See [tws-findings.md](tws-findings.md).
 
 Nothing the connector returns goes into a file. Write down names and shapes
 only.

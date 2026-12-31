@@ -195,14 +195,14 @@ async def test_get_option_quotes_defaults_to_both_rights(quick: FakeIB) -> None:
     is_error, out = await call("get_option_quotes", {"symbol": "MES", "expiry": "20261211", "strikes": ["7175", "7225"]})
     assert not is_error
     assert [(row["strike"], row["right"]) for row in out["quotes"]] == [("7175", "C"), ("7175", "P"), ("7225", "C"), ("7225", "P")]
-    assert out["trading_class"] == "MS2E" and out["underlying"] == "MESZ6" and out["skipped"] == []
-    assert all(row["greeks_source"] == "tws" and set(row["option_greeks"]) == {"delta", "gamma", "theta", "vega", "option_price"} for row in out["quotes"])
+    assert {(row["trading_class"], row["underlying"]) for row in out["quotes"]} == {("MS2E", "MESZ6")} and out["skipped"] == []
+    assert all(row["greeks_source"] == "tws" and row["iv"] == 0.125 and row["model_price"] == 51.6 for row in out["quotes"])
     assert quick.open_lines == [] and len(quick.cancelled) == 5
 
 
 async def test_get_option_quotes_one_right_and_a_skipped_strike(quick: FakeIB) -> None:
     is_error, out = await call("get_option_quotes", {"symbol": "AAPL", "expiry": "2026-12-11", "strikes": [350, 352.5], "right": "P"})
-    assert not is_error and out["sec_type"] == "OPT" and out["count"] == 1
+    assert not is_error and out["count"] == 1 and out["quotes"][0]["symbol"] == "AAPL"
     assert out["quotes"][0]["description"] == "AAPL DEC 11 '26 350 Put"
     assert out["skipped"] == [{"strike": "352.5", "right": "P", "reason": "TWS lists no contract at that strike on that date."}]
 
@@ -218,11 +218,24 @@ async def test_get_option_quotes_unknown_expiry_is_readable(quick: FakeIB) -> No
     assert is_error and "TWS lists no MES options expiring 20261212 at strike 7175. Use get_option_chain" in text
 
 
-async def test_get_option_quotes_two_classes_on_one_date_is_readable(quick: FakeIB) -> None:
-    is_error, text = await call("get_option_quotes", {"symbol": "CL", "expiry": "20270114", "strikes": [57]})
-    assert is_error and "several option classes: LO (on CLG7), XL2 (on CLH7). Pass trading_class." in text
+async def test_get_option_quotes_two_classes_on_one_date_both_come_back(quick: FakeIB) -> None:
+    is_error, out = await call("get_option_quotes", {"symbol": "CL", "expiry": "20270114", "strikes": [57]})
+    assert not is_error and [(row["trading_class"], row["underlying"]) for row in out["quotes"]] == [("LO", "CLG7")] * 2 + [("XL2", "CLH7")] * 2
     is_error, out = await call("get_option_quotes", {"symbol": "CL", "expiry": "20270114", "strikes": [57], "trading_class": "XL2"})
-    assert not is_error and out["underlying"] == "CLH7"
+    assert not is_error and {row["underlying"] for row in out["quotes"]} == {"CLH7"}
+
+
+async def test_get_option_quotes_by_contract_ids(quick: FakeIB) -> None:
+    _, first = await call("get_option_quotes", {"symbol": "MES", "expiry": "20261211", "strikes": [7175]})
+    ids = [row["contract_id"] for row in first["quotes"]]
+    is_error, out = await call("get_option_quotes", {"contract_ids": ids})
+    assert not is_error and out["quotes"] == first["quotes"] and quick.open_lines == []
+    is_error, text = await call("get_option_quotes", {"contract_ids": ids, "symbol": "MES"})
+    assert is_error and "Give either contract_ids, or symbol with expiry and strikes, not both" in text
+    is_error, text = await call("get_option_quotes", {})
+    assert is_error and "Give contract_ids, or symbol, expiry and strikes together" in text
+    is_error, text = await call("get_option_quotes", {"contract_ids": list(range(1, 42))})
+    assert is_error and "41 contract ids were given; one call quotes at most 40" in text
 
 
 async def test_get_option_quotes_times_out_readably(wired: FakeIB) -> None:
@@ -244,5 +257,19 @@ async def test_get_option_quotes_greeks_wait_fits_the_request_timeout(quick: Fak
 async def test_get_option_quotes_is_registered_read_only() -> None:
     tools = {t.name: t for t in await server.mcp.list_tools()}
     assert tools["get_option_quotes"].annotations is not None and tools["get_option_quotes"].annotations.read_only_hint is True
-    assert set(tools["get_option_quotes"].input_schema["properties"]) == {"symbol", "expiry", "strikes", "right", "month", "trading_class"}
-    assert tools["get_option_quotes"].input_schema["required"] == ["symbol", "expiry", "strikes"]
+    schema = tools["get_option_quotes"].input_schema
+    assert set(schema["properties"]) == {"symbol", "expiry", "strikes", "right", "month", "trading_class", "contract_ids"}
+    assert schema.get("required", []) == []  # either form: the tool says which is missing
+
+
+async def test_get_option_quotes_description_states_the_ibkr_mapping() -> None:
+    # The Greeks are flat where the hosted IBKR connector nests them, so the description carries the translation.
+    tools = {t.name: t for t in await server.mcp.list_tools()}
+    text = " ".join((tools["get_option_quotes"].description or "").split())
+    for phrase in (
+        "its implied_vol is iv",
+        "its option_greeks.delta, gamma, theta and vega keep their names",
+        "its option_greeks.option_price is model_price",
+        "its option_midpoint_iv is not available from TWS",
+    ):
+        assert phrase in text
