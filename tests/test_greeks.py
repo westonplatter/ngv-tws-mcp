@@ -406,6 +406,18 @@ def test_book_groups_a_mixed_book_by_underlying_root() -> None:
         assert (row["currency"], row["positions"], row["incomplete"], row["missing"], row["in_total"]) == ("USD", 2, False, [], True)
 
 
+def test_book_rows_carry_the_underlying_multiplier_from_the_positions() -> None:
+    rows = rows_by_root(greeks.book_risk(mixed_book()))
+    # The underlying's multiplier, not the option's: AAPL options are 100 a contract on a 1-multiplier stock.
+    assert {root: row["multiplier"] for root, row in rows.items()} == {"AAPL": 1.0, "CL": 1000.0, "ES": 50.0, "MES": 5.0}
+    # With it a reader converts between related roots: -1.3 ES is -13 MES.
+    assert rows["ES"]["delta"] * rows["ES"]["multiplier"] / rows["MES"]["multiplier"] == pytest.approx(-13.0)
+    # Positions that disagree, or give none, leave it null: never a guess.
+    disagree = [future("MESH7", "MES", 1, 5.0, MES_PX), future("MESM7", "MES", 1, 6.0, MES_PX)]
+    assert greeks.book_risk(disagree)["underlyings"][0]["multiplier"] is None
+    assert greeks.book_risk([future("MESH7", "MES", 1, math.nan, MES_PX)])["underlyings"][0]["multiplier"] is None
+
+
 def test_book_total_row_is_dollar_delta_theta_and_vega() -> None:
     result = greeks.book_risk(mixed_book(), micro_roots=MICRO_ROOTS)
     total = result["total"]

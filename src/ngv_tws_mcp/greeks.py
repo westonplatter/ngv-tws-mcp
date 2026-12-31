@@ -424,9 +424,11 @@ def book_risk(
     """Net the book's Greeks per underlying and in total.
 
     Returns `underlyings`, one row per underlying root and currency in alphabetical order, and
-    `total`. A row holds `underlying`, `currency`, `positions` (how many), the five figures of
-    `PositionGreeks` summed over its positions, `incomplete`, `missing` and `in_total`. ES and
-    MES are different roots, so they are different rows. `total` holds `currency`, `positions`,
+    `total`. A row holds `underlying`, `currency`, `multiplier`, `positions` (how many), the five
+    figures of `PositionGreeks` summed over its positions, `incomplete`, `missing` and `in_total`.
+    `multiplier` is the underlying's, as TWS gave it on the row's positions: dollars per point for
+    one unit of `delta`, so rows on related roots can be compared. It is None when the positions
+    give none or disagree. ES and MES are different roots, so they are different rows. `total` holds `currency`, `positions`,
     `dollar_delta`, `dollar_theta`, `dollar_vega`, `incomplete`, `missing` and `excluded`. Gamma
     is not in the total: it does not add across underlyings.
 
@@ -458,7 +460,13 @@ def book_risk(
     totalled: list[tuple[Position, PositionGreeks]] = []
     excluded: list[dict[str, Any]] = []
     for (underlying, currency), members in sorted(groups.items()):
-        row: dict[str, Any] = {"underlying": underlying, "currency": currency, "positions": len(members)}
+        under_multipliers = {value for position, _ in members if (value := _positive(position.underlying_multiplier)) is not None}
+        row: dict[str, Any] = {
+            "underlying": underlying,
+            "currency": currency,
+            "multiplier": under_multipliers.pop() if len(under_multipliers) == 1 else None,
+            "positions": len(members),
+        }
         for name in _ROW_FIELDS:
             row[name] = _net([getattr(greeks, name) for _, greeks in members])
         micro = pairs.get(underlying, underlying if underlying in pairs.values() else None)
