@@ -7,8 +7,9 @@ from TWS (contract details or option chains), never from this module.
 import asyncio
 import re
 from dataclasses import dataclass
-from datetime import date, datetime, timedelta
+from datetime import date, datetime, time, timedelta
 from typing import Any
+from zoneinfo import ZoneInfo
 
 from ib_async import Contract, ContractDetails, Future, Index, Stock
 from ib_async.contract import FuturesOption, Option
@@ -84,6 +85,12 @@ ID_FLOOR = 0.2
 NO_DEFINITION = 200
 MAX_EXPIRIES = 50
 MAX_STRIKES_AROUND_ATM = 100
+# The most option contracts get_option_quotes takes in one call, strikes times rights (Weston, 2026-12-31). Each is
+# one streaming line for a few seconds; on paper TWS forty had their model Greeks 2.75 to 3.1 s after the request.
+MAX_QUOTED = 40
+RIGHTS: dict[str, tuple[str, ...]] = {"C": ("C",), "CALL": ("C",), "P": ("P",), "PUT": ("P",), "BOTH": ("C", "P")}
+# When TWS sends an option no last trade time: 16:00 New York on the expiry date, and the result says approximate.
+FALLBACK_CLOSE = (time(16, 0), "America/New_York")
 
 _YYYYMM = re.compile(r"^(\d{4})-?(\d{2})$")
 _NAME_YY = re.compile(r"^([A-Z]{3})-?(\d{2}|\d{4})$")
@@ -473,10 +480,21 @@ def _no_listings(sym: str, walked: list[Contract], wanted: str | None, seen: set
     return f"TWS lists no unexpired options for {sym} on {where}.{later} Try a later month."
 
 
+def option_for(under: Contract, expiry: str, strike: float, right: str = "", exchange: str | None = None, trading_class: str = "") -> Contract:  # noqa: PLR0913 - one argument per contract field
+    """One option on a future (FOP) or a stock (OPT), as a request to TWS.
+
+    strike is in the chain's units, the ones TWS must be asked in (ZC: 442, not IBKR's 4.42). An empty right
+    asks for the call and the put, an empty trading_class for every class listing that date. exchange defaults
+    to the future's own, or SMART for a stock. The multiplier is left for TWS to fill in.
+    """
+    fut = under.secType == "FUT"
+    kind = FuturesOption if fut else Option
+    return kind(under.symbol, expiry, strike, right, exchange or (under.exchange if fut else "SMART"), currency=under.currency, tradingClass=trading_class)
+
+
 def _option_at(x: _Listing, strike: float) -> Contract:
     """Both rights of one strike of a listing, as a contract-details request."""
-    kind = FuturesOption if x.underlying.secType == "FUT" else Option
-    return kind(x.underlying.symbol, x.expiry, strike, "", x.chain.exchange, currency=x.underlying.currency, tradingClass=x.chain.tradingClass)
+    return option_for(x.underlying, x.expiry, strike, "", x.chain.exchange, x.chain.tradingClass)
 
 
 def _next_req_id(ib: Any) -> int | None:
@@ -577,6 +595,184 @@ def _contract_row(x: _Listing, strike: float, details: list[ContractDetails] | N
         row[f"{side}_contract_id"] = only.contract.conId if only and only.contract else None
         row[f"{side}_description"] = option_description(only) if only else None
     return row, ambiguous
+
+
+def option_expiry(d: ContractDetails) -> tuple[datetime, bool]:
+    """When an option stops trading, and whether TWS gave the time of day.
+
+    Paper TWS (2026-12-19 and 2026-12-31) sends lastTradeTime and timeZoneId on option contract details: 15:00
+    US/Central for MES and ES, 14:30 US/Eastern for CL, 16:15 US/Eastern for AAPL. Without a usable time or zone
+    the moment is FALLBACK_CLOSE on the expiry date and the flag is False.
+    """
+    c = d.contract
+    assert c is not None  # nosec B101 — narrows the type for TWS details, which always carry a contract
+    day = datetime.strptime(c.lastTradeDateOrContractMonth[:8], "%Y%m%d").date()
+    try:
+        return datetime.combine(day, time.fromisoformat(d.lastTradeTime), ZoneInfo(d.timeZoneId)), True
+    except (ValueError, KeyError, TypeError):  # no time, no zone, or one zoneinfo does not know
+        return datetime.combine(day, FALLBACK_CLOSE[0], ZoneInfo(FALLBACK_CLOSE[1])), False
+
+
+def parse_expiry(text: str) -> str:
+    """An option expiry as YYYYMMDD, from 20270115 (the chain's date) or 2027-01-15."""
+    digits = str(text).strip().replace("-", "")
+    try:
+        if len(digits) != 8:
+            raise ValueError(text)
+        return datetime.strptime(digits, "%Y%m%d").strftime("%Y%m%d")
+    except ValueError:
+        raise ContractError(f"Cannot read expiry {text!r}. Use the date get_option_chain lists, such as 20270115.") from None
+
+
+def parse_strikes(strikes: Any) -> list[float]:
+    """The strikes asked for, as numbers, ascending and without repeats. Takes numbers or the chain's strings."""
+    if isinstance(strikes, (str, int, float)):
+        strikes = [strikes]
+    try:
+        values = sorted({float(k) for k in strikes})
+    except (TypeError, ValueError):
+        raise ContractError(f"Cannot read strikes {strikes!r}. Give a list of numbers, such as [7350, 7375].") from None
+    if not values or any(k <= 0 or k != k or k == float("inf") for k in values):
+        raise ContractError("Give at least one strike, each a positive number, from the ones get_option_chain lists.")
+    return values
+
+
+def parse_right(right: str | None) -> tuple[str, ...]:
+    """("C",), ("P",) or both, from C, P, call, put or both (the default)."""
+    key = (right or "both").strip().upper()
+    if key not in RIGHTS:
+        raise ContractError(f"right must be C, P or both, not {right!r}.")
+    return RIGHTS[key]
+
+
+@dataclass(frozen=True)
+class OptionSet:
+    """What one get_option_quotes request resolved to: the contracts TWS has, and the ones it does not."""
+
+    symbol: str
+    expiry: str
+    under: Contract | None  # the future or stock the options settle into; None if TWS names a future it does not list
+    magnifier: int  # the underlying's priceMagnifier: TWS quotes prices this many times the strike's unit (ZC: 100)
+    found: list[ContractDetails]  # by strike, calls before puts
+    skipped: list[dict[str, str]]  # strike, right and the reason, for each contract asked for and not found
+
+
+@dataclass
+class _Picked:
+    """The contracts kept so far, the ones dropped, and why nothing may be left."""
+
+    found: list[ContractDetails]
+    skipped: list[dict[str, str]]
+    late: bool = False
+    codes: tuple[int, ...] = ()
+
+
+def _skip(picked: _Picked, strike: float, rights: tuple[str, ...], reason: str) -> None:
+    picked.skipped += [{"strike": strike_text(strike), "right": right, "reason": reason} for right in rights]
+
+
+async def _option_root(ib: Any, sym: str, month: str | None) -> tuple[Contract, int, list[ContractDetails], ContractDetails | None]:
+    """A contract to build option requests on, its price magnifier, the root's futures months, and the month asked for."""
+    if detect_sec_type(sym) != "FUT":
+        details = await resolve_underlying(ib, sym)
+        assert details.contract is not None  # nosec B101 — narrows the type; resolve_underlying returns a contract
+        return details.contract, int(details.priceMagnifier or 1), [], None
+    months = await futures_details(ib, sym)
+    chosen = pick_month(months, sym, month) if month else None
+    first = chosen or ([d for d in months if d.contract and d.contract.tradingClass == sym] or months)[0]
+    assert first.contract is not None  # nosec B101 — narrows the type; futures_details keeps only rows with a contract
+    return first.contract, int(first.priceMagnifier or 1), months, chosen
+
+
+def _is_option(d: ContractDetails, expiry: str, month: ContractDetails | None) -> bool:
+    """Whether TWS's answer is an option of that date and, when a futures month was asked for, one that settles into it."""
+    c = d.contract
+    if c is None or c.right not in ("C", "P") or c.lastTradeDateOrContractMonth[:8] != expiry:
+        return False
+    return month is None or month.contract is None or d.underConId == month.contract.conId
+
+
+def _pick_strike(picked: _Picked, strike: float, rights: tuple[str, ...], rows: list[ContractDetails]) -> None:
+    """Keep the one contract per right at a strike. Several classes are kept for _one_class to refuse; several in one class are skipped."""
+    for right in rights:
+        side = [d for d in rows if d.contract and d.contract.right == right]
+        if not side:
+            _skip(picked, strike, (right,), "TWS lists no contract at that strike on that date.")
+        elif len(side) > 1 and len({d.contract.tradingClass for d in side if d.contract}) == 1:
+            _skip(picked, strike, (right,), "TWS lists several contracts at that strike, date and class; none is chosen for you.")
+        else:
+            picked.found += side
+
+
+def _one_class(sym: str, expiry: str, rows: list[ContractDetails]) -> None:
+    """Refuse to choose between option classes, or between futures, that list the same date."""
+    classes = sorted({(d.contract.tradingClass, d.underSymbol) for d in rows if d.contract})
+    if len({tc for tc, _ in classes}) > 1:
+        names = ", ".join(f"{tc} (on {under})" if under else tc for tc, under in classes)
+        raise ContractError(f"{sym} lists {expiry} in several option classes: {names}. Pass trading_class.")
+    if len(classes) > 1:
+        raise ContractError(f"{sym} {classes[0][0]} {expiry} settles into several underlyings: {', '.join(u for _, u in classes)}. Pass month.")
+
+
+def _nothing_found(sym: str, expiry: str, wanted: str, month: ContractDetails | None, picked: _Picked, seconds: float | None) -> str:
+    what = f"{sym} {wanted} options".replace("  ", " ")
+    if picked.late:
+        return f"TWS did not send the {what} expiring {expiry} within {round(seconds or 0, 2):g} seconds. Try again, or ask for fewer strikes."
+    if picked.codes:
+        return f"TWS refused the requests for {what} expiring {expiry} (error {', '.join(str(c) for c in picked.codes)})."
+    strikes = ", ".join(dict.fromkeys(row["strike"] for row in picked.skipped))
+    on = f" that settle into {_name(month.contract)}" if month and month.contract else ""
+    return f"TWS lists no {what} expiring {expiry}{on} at strike {strikes}. Use get_option_chain for the expirations and strikes it does list."
+
+
+async def resolve_options(  # noqa: PLR0913 - the session, the tool's six inputs and the time allowed
+    ib: Any,
+    symbol: str,
+    expiry: str,
+    strikes: Any,
+    right: str | None = "both",
+    month: str | None = None,
+    trading_class: str | None = None,
+    seconds: float | None = None,
+) -> OptionSet:
+    """The option contracts for chosen strikes of one expiry, checked against TWS, for get_option_quotes.
+
+    strikes are the ones get_option_chain returns: IBKR's units, which for a root with a price magnifier are
+    the chain's divided by it (ZC 4.42; TWS is asked 442). One contract-details request goes out per strike,
+    for both rights or the one asked for. A strike TWS answers with no contract (error 200), or does not
+    answer within seconds, or refuses, is named in skipped and never fails the call; the call fails, with a
+    readable message, only when nothing is left to quote, or more than MAX_QUOTED contracts are asked for.
+
+    month keeps only the options that settle into that future. With no trading_class, a date that more than
+    one class lists (CL's LO and XL2 on one day) is an error naming them, never a silent choice.
+    """
+    sym = normalize_symbol(symbol)
+    rights, date_, ks = parse_right(right), parse_expiry(expiry), parse_strikes(strikes)
+    if len(ks) * len(rights) > MAX_QUOTED:
+        raise ContractError(
+            f"{len(ks)} strikes of {'calls and puts' if len(rights) > 1 else 'one right'} is {len(ks) * len(rights)} contracts; "
+            f"one call quotes at most {MAX_QUOTED}. Ask for fewer strikes, or one right."
+        )
+    wanted = trading_class.strip().upper() if trading_class else ""
+    root, magnifier, months, chosen = await _option_root(ib, sym, month)
+    asks = [option_for(root, date_, round(k * magnifier, 8), rights[0] if len(rights) == 1 else "", trading_class=wanted) for k in ks]
+    answers, refused = await _details_within(ib, asks, seconds)
+    picked = _Picked([], [], codes=tuple(sorted({code for codes in refused.values() for code in codes})))
+    for i, (k, rows) in enumerate(zip(ks, answers, strict=True)):
+        if rows is None and i in refused:
+            _skip(picked, k, rights, f"TWS refused the request for this strike (error {', '.join(str(c) for c in sorted(refused[i])) or 'no code'}).")
+        elif rows is None:
+            picked.late = True
+            _skip(picked, k, rights, "TWS did not answer for this strike in time.")
+        else:
+            _pick_strike(picked, k, rights, [d for d in rows if _is_option(d, date_, chosen)])
+    if not picked.found:
+        raise ContractError(_nothing_found(sym, date_, wanted, chosen, picked, seconds))
+    _one_class(sym, date_, picked.found)
+    under: Contract | None = root
+    if root.secType == "FUT":  # the future these options settle into, which need not be the one the requests were built on
+        under = next((d.contract for d in months if d.contract and d.contract.conId == picked.found[0].underConId), None)
+    return OptionSet(sym, date_, under, magnifier, picked.found, picked.skipped)
 
 
 @dataclass

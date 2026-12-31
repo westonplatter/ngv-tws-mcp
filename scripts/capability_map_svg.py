@@ -75,6 +75,7 @@ BUILT = {
     "get_price_snapshot",
     "get_price_history",
     "get_option_chain",
+    "get_option_quotes",
 }
 
 TITLE = "What Claude can see through TWS"

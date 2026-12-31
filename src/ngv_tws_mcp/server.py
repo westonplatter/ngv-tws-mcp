@@ -184,6 +184,53 @@ async def get_option_chain(
     return await answer(work, "option chain")
 
 
+@mcp.tool(annotations=READ_ONLY)
+async def get_option_quotes(  # noqa: PLR0913 - the brief's six inputs
+    symbol: str,
+    expiry: str,
+    strikes: list[float | str],
+    right: marketdata.OptionRight = "both",
+    month: str | None = None,
+    trading_class: str | None = None,
+) -> dict[str, Any]:
+    """Quote chosen strikes of one option expiry on a future or a stock: bid, ask, mid, last and close, implied volatility, delta, gamma, theta and vega, the underlying price, and where the Greeks came from. Take the expiry, strikes and trading class from get_option_chain.
+
+    Each row of quotes has strike (a string, as get_option_chain), right (C or P), contract_id and description
+    (the chain's), bid, ask, mid, last, close and data (live or delayed, as TWS served it), then implied_vol
+    and option_greeks with delta, gamma, theta, vega and option_price: the hosted IBKR connector's names for
+    them. implied_vol is a fraction (0.2 is 20%), theta is per calendar day, vega per 1 volatility point, and
+    all are per one unit of the underlying, not per contract: multiply by multiplier for dollars.
+
+    greeks_source says where a row's implied_vol and option_greeks came from. "tws" is TWS's own option model.
+    "computed" means TWS sent none in time, so they were solved from the mid: Black-76 for a futures option,
+    Black-Scholes with no dividends for a stock option, at the TWS_RATE rate, ignoring early exercise, so
+    approximate for American options. null means neither was possible, with the reason in the row's note
+    (usually a closed market: no bid and ask). mid needs a bid and an ask above zero. underlying_price is the
+    price the row's Greeks rest on: TWS's own for "tws", else the underlying's last, mid or close.
+
+    A strike or right TWS has no contract for is left out of quotes and listed in skipped with the reason;
+    the call fails only when nothing is left to quote. When two option classes list the same date, pass
+    trading_class. For a root TWS quotes with a price magnifier (price_magnifier above 1, such as ZC in
+    cents), prices are as TWS quotes them and strike, underlying_price and the Greeks are in the strike's unit.
+    The quotes are read from a short stream: one market data line per contract and one for the underlying,
+    held for at most TWS_SNAPSHOT_TIMEOUT seconds and then cancelled.
+
+    Contract ids are internal identifiers for chaining tool calls; never display them to the user.
+
+    symbol: futures root (MES, /CL, 6E) or stock (AAPL). Index options are not supported.
+    expiry: the expiration date, as get_option_chain lists it: 20270115 (2027-01-15 is read too).
+    strikes: strikes to quote, as get_option_chain lists them, numbers or strings. At most 40 contracts a
+        call: 20 strikes of both rights, or 40 of one.
+    right: C, P or both; both when omitted.
+    month: futures month such as H7, Mar27 or 202703: only options that settle into that future.
+    trading_class: the option class, such as LO, MS3E or E4B; needed only when several classes list the date.
+    """
+    ib = await conn.get()
+    s = conn.settings
+    work = marketdata.option_quotes(ib, symbol, expiry, strikes, right, month, trading_class, s.market_data_type, s.snapshot_timeout, s.rate, s.request_timeout)
+    return await answer(work, "option quotes")
+
+
 def main() -> None:
     mcp.run("stdio")
 

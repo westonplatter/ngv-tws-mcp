@@ -76,7 +76,7 @@ Other rules:
 - It listens only to Claude on the same Mac over stdio. No network port is opened.
 - It uses its own API client id (17 by default), so it never collides with other API apps.
 - No credentials are stored; TWS holds the login.
-- Market data requests are snapshots, so it does not hold streaming lines that count against IB's market data line limit.
+- Market data requests are snapshots, so it does not hold streaming lines that count against IB's market data line limit. The one exception is `get_option_quotes`: TWS sends model Greeks on a snapshot only as it ends, about 11 seconds in, so that tool opens one streaming line per contract (41 at most), reads them for at most `TWS_SNAPSHOT_TIMEOUT` seconds, and cancels every line before it answers, on success, error or timeout.
 
 ## Architecture and iteration
 
@@ -110,7 +110,7 @@ This only works from Claude running on the Mac. Claude on the web or phone can't
 
 - Placing, changing or cancelling orders.
 - What-if margin on a proposed trade. TWS computes it through the order path, so it stays off until the read-only design is extended on purpose.
-- Streaming quotes and alerts. v1 takes snapshots on request.
+- Streaming quotes and alerts. v1 answers on request and keeps no subscription open between calls.
 - Index options (SPX, XSP, NDX). Easy to add later through the same OPT path.
 
 ## Open questions

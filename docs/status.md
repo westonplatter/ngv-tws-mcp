@@ -5,7 +5,7 @@ the same commit as each pass. What paper TWS actually returned is recorded in
 [tws-findings.md](tws-findings.md); the plan is the
 [build brief](specs/ngv-tws-mcp-build-brief.md).
 
-**Last updated 2026-12-19: 7 of 10 tools done.**
+**Last updated 2026-12-31: 8 of 10 tools done.**
 
 ## The loop
 
@@ -108,8 +108,8 @@ In the brief's build order.
 | `get_account_summary`   | yes    | yes   | yes    | yes     | [#7](https://github.com/westonplatter/ngv-tws-mcp/pull/7)   | Realized and unrealized P&L come from the ledger rows |
 | `get_account_balances`  | yes    | yes   | yes    | yes     | [#20](https://github.com/westonplatter/ngv-tws-mcp/pull/20) | Reads account updates; fields match IBKR's tool       |
 | `get_price_history`     | yes    | yes   | yes    | yes     | [#24](https://github.com/westonplatter/ngv-tws-mcp/pull/24) | IBKR's inputs; not compared with the connector        |
-| `get_option_chain`      | yes    | yes   | yes    | partly  | [#25](https://github.com/westonplatter/ngv-tws-mcp/pull/25) | Via MCP: AAPL strikes, ids; futures had no price yet  |
-| `get_option_quotes`     | no     | no    | no     | no      |                                                             | Settles whether Greeks arrive on a snapshot           |
+| `get_option_chain`      | yes    | yes   | yes    | partly  | [#25](https://github.com/westonplatter/ngv-tws-mcp/pull/25) | Via MCP: AAPL 12-19, futures 12-31; AAPL open owed    |
+| `get_option_quotes`     | yes    | yes   | yes    | partly  | PRLINK                                                      | A short stream. Via MCP: futures; stock options owed  |
 | `get_account_positions` | partly | no    | no     | no      |                                                             | Needs `greeks.py`. The positions request answers      |
 | `get_portfolio_risk`    | no     | no    | no     | no      |                                                             | Needs `greeks.py`                                     |
 
@@ -122,7 +122,7 @@ In the brief's build order.
 | Settings from `TWS_*` variables             | Done                                                                                                                                                 |
 | Futures table (31 roots, 6 aliases)         | Done, verified on paper                                                                                                                              |
 | Request timeout and readable tool errors    | Done                                                                                                                                                 |
-| Fake TWS                                    | Contracts, tickers, account summary, account updates (one stream at a time, row by row), option chains, hanging requests; no positions yet           |
+| Fake TWS                                    | Contracts, tickers, account summary, account updates (one stream at a time, row by row), option chains, quotes, hanging requests; no positions yet   |
 | `greeks.py` (Black-76, Black-Scholes, risk) | Done: [#23](https://github.com/westonplatter/ngv-tws-mcp/pull/23) (pricing), then [#28](https://github.com/westonplatter/ngv-tws-mcp/pull/28) (book) |
 | README setup and smoke-test output          | Not started                                                                                                                                          |
 
@@ -135,8 +135,12 @@ From the build brief. Tick a line when it has been run on paper.
 - [x] 3. `get_price_snapshot` for `MES` and for `AAPL` returns a price and the right live or delayed label.
 - [ ] 4. `get_option_chain` for `MES` and for `AAPL` returns expirations and strikes. 2026-12-19 (Saturday), through MCP on
       paper: AAPL returned expirations and strikes; MES, CL and ES returned expirations but no strike window, because TWS
-      sent no futures price within the wait. Not ticked: rerun in the regular session.
-- [ ] 5. `get_option_quotes` for three strikes returns Greeks and a `greeks_source`.
+      sent no futures price within the wait. Not ticked: rerun in the regular session. 2026-12-31, overnight: MES, ES, ZC
+      and CL returned strikes, contract ids and descriptions; AAPL, closed, returned no strikes. Still owed: AAPL in the
+      regular session.
+- [ ] 5. `get_option_quotes` for three strikes returns Greeks and a `greeks_source`. 2026-12-31, overnight, through MCP on
+      paper: MES, CL, ZC and ES returned TWS Greeks on every row; AAPL, closed, returned closes and null Greeks with the
+      reason. Not ticked: run AAPL in the regular session.
 - [ ] 6. `get_account_positions` and `get_portfolio_risk` run with and without open positions.
 - [ ] 7. With TWS "Read-Only API" unchecked, still confirm no tool can send an order (the code lock).
 
@@ -153,9 +157,15 @@ checked on paper until one is added.
 | ------------------------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------- |
 | `replaceFA` is outside the order lock                                           | Deferred; see [tws-findings.md](tws-findings.md)                                                      |
 | Parity comparison with the hosted IBKR connector                                | Done for `get_account_balances` and `get_option_chain`; four built tools to go                        |
-| Model Greeks on an option snapshot versus a short stream                        | Unchecked; settle in the `get_option_quotes` pass                                                     |
+| Model Greeks on an option snapshot versus a short stream                        | Settled 2026-12-31: a short stream; a snapshot ends after 11 s; [tws-findings.md](tws-findings.md)    |
+| `get_option_quotes` for stock options in the regular session                    | Owed: only closed AAPL was seen, where TWS sends closes and almost no Greeks                          |
+| `get_option_quotes` on delayed data                                             | Unverified: nothing on the paper account is served delayed any more                                   |
+| `get_option_quotes` holds streaming lines (41 at most, for 4 s at most)         | Needs Weston's agreement; the server spec is amended in the same PR. Line limit not provoked          |
+| `option_midpoint_iv`, a field of the IBKR connector's snapshot                  | Left out: TWS has no such tick. Needs Weston's agreement                                              |
+| The IBKR connector's market data may silence paper TWS market data              | Seen once, 2026-12-31, for about 15 minutes; see [tws-findings.md](tws-findings.md)                   |
+| Frozen data (`TWS_MARKET_DATA_TYPE=2`) for a closed market                      | One run gave closed AAPL options a bid, ask and model Greeks. Default stays 1; Weston's call          |
 | Snapshot behaviour when a market is fully closed                                | Seen 2026-12-19: futures close in 12 to 14 s or never; see [tws-findings.md](tws-findings.md)         |
-| `get_option_chain` in the regular session                                       | Owed: futures strike windows with ids and descriptions, today's expiry in the list                    |
+| `get_option_chain` in the regular session                                       | Futures windows, ids and descriptions seen 2026-12-31. Owed: AAPL, and today's expiry in the list     |
 | `get_option_chain` roll window, and roots beyond the nine in tws-findings       | Unchecked                                                                                             |
 | `get_option_chain` `regular` beyond the nine roots compared                     | Unproven (6E: no connector comparison; ZS, ZW unchecked); a rule, not a TWS field                     |
 | `get_option_chain` request count: ~20 a second                                  | Needs Weston's decision: AAPL 50 expiries takes 15 s; options in the PR                               |
@@ -166,7 +176,7 @@ checked on paper until one is added.
 | `get_account_balances` on a live trading account                                | Unchecked; confirm account updates answer the same way                                                |
 | `get_account_balances` with a second currency, and with several accounts        | Unchecked; several accounts fail safe in the fake, not on TWS; see [tws-findings.md](tws-findings.md) |
 | `settled_cash` matches IBKR's connector on one comparison only                  | Recheck with a trade settling on paper, on a weekday                                                  |
-| Computed Greeks: early exercise, dividends, TWS's own rate                      | Unverified; yield defaults to 0; TWS comparison waits for `get_option_quotes`                         |
+| Computed Greeks: early exercise, dividends, TWS's own rate                      | Unverified; yield 0. Futures options compared with TWS 2026-12-31; stock options owed                 |
 | `book_risk` on paper: stock rows, a second currency, real multipliers           | Unverified; tested on made-up figures. Waits for `get_portfolio_risk`                                 |
 | `get_price_history` not compared with the connector                             | Its market data refused every call on 2026-12-19; compare bar field names and values when it answers  |
 | `get_price_history` pacing limits and delayed-history lag                       | Unseen; the lag needs an open market. See [tws-findings.md](tws-findings.md)                          |

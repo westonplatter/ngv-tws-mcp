@@ -64,7 +64,7 @@ rows marked Compared have been read and compared; treat the rest as leads.
 | `get_connection_status` | None seen                                          | Ours alone            |
 | `get_price_history`     | `get_price_history`                                | Built, not compared   |
 | `get_option_chain`      | `get_option_parameters` plus `get_option_data`     | Compared              |
-| `get_option_quotes`     | `get_price_snapshot` on option contracts           | Not built; ask Weston |
+| `get_option_quotes`     | `get_price_snapshot` on option contracts           | Built; no output seen |
 | `get_account_positions` | `get_account_positions`                            | Not built             |
 | `get_portfolio_risk`    | None seen; `get_pa_allocation` is about allocation | Probably ours alone   |
 
@@ -89,6 +89,12 @@ you will test locally (MES, CL, AAPL).
   For balances the order mattered: a `BASE` row comes first.
 - **Vary the input when the shape might change.** A future against a stock,
   one result against many, a bad symbol.
+
+- **Its market data may silence TWS.** On 2026-12-31, two calls to the
+  connector's `get_price_snapshot` were followed by about 15 minutes in which
+  paper TWS sent no market data to any API client. Seen once. Call the
+  connector's market data tools when no probe or other session depends on TWS
+  market data, and check TWS afterwards.
 
 Nothing the connector returns goes into a file. Write down names and shapes
 only.
