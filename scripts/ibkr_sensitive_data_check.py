@@ -91,6 +91,11 @@ RULES: tuple[Rule, ...] = (
     Rule("perm_id", re.compile(r"\bpermId\W+(\d{6,})"), "permId 8888888"),
 )
 
+# GitHub release-asset URLs, which `mise.lock` records for every locked tool. The
+# asset id is nine or more digits and would otherwise read as a conId. The URL is
+# removed before the rules run, so an id anywhere else on the line is still flagged.
+GITHUB_RELEASE_ASSET_URL: re.Pattern[str] = re.compile(r"https://api\.github\.com/repos/[\w.-]+/[\w.-]+/releases/assets/\d+(?![\w.])")
+
 
 @dataclass(frozen=True)
 class Finding:
@@ -117,8 +122,9 @@ def _run(args: list[str]) -> str:
 def scan_text(path: str, text: str, *, line_offset: int = 0) -> list[Finding]:
     findings: list[Finding] = []
     for idx, line in enumerate(text.splitlines(), start=1 + line_offset):
+        scanned = GITHUB_RELEASE_ASSET_URL.sub("", line)
         for rule in RULES:
-            for match in rule.pattern.findall(line):
+            for match in rule.pattern.findall(scanned):
                 value = match if isinstance(match, str) else match[0]
                 if value in ALLOWED:
                     continue
