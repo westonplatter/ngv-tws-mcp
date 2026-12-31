@@ -201,9 +201,9 @@ async def get_option_quotes(  # noqa: PLR0913 - the brief's six inputs, and cont
     option is an error.
 
     Each row of quotes says which contract it is (symbol, expiry, strike as a string as get_option_chain
-    writes it, right C or P, trading_class, multiplier, currency, underlying, contract_id, description), then
+    writes it, right C or P, trading_class, multiplier, currency, exchange, underlying, contract_id, description), then
     bid, ask, mid, last, close and data (live or delayed, as TWS served it), then iv, delta, gamma, theta,
-    vega and model_price, then greeks_source and underlying_price. iv is a fraction (0.2 is 20%), theta is
+    vega and model_price, then greeks_source, underlying_price and rate. iv is a fraction (0.2 is 20%), theta is
     per calendar day, vega per 1 volatility point, and all are per one unit of the underlying, not per
     contract: multiply by multiplier for money.
 
@@ -214,8 +214,10 @@ async def get_option_quotes(  # noqa: PLR0913 - the brief's six inputs, and cont
     greeks_source says where a row's iv, Greeks and model_price came from. "tws" is TWS's own option model,
     and model_price is that model's price for the option, which need not equal the mid. "computed" means TWS
     sent none in time, so they were solved from the mid: Black-76 for a futures option, Black-Scholes with
-    no dividends for a stock option, at the TWS_RATE rate, ignoring early exercise, so approximate for
-    American options; model_price is then the price the solved iv reproduces, which is the mid. null means
+    no dividends for a stock option, ignoring early exercise, so approximate for American options;
+    model_price is then the price the solved iv reproduces, which is the mid. Computed rows use one fixed
+    risk-free rate, the TWS_RATE setting (0.04 unless changed), and carry it as rate; TWS's own Greeks use a
+    rate table inside TWS that is not visible, so rate is null on "tws" rows. null greeks_source means
     neither was possible, with the reason in the row's note (usually a closed market: no bid and ask). mid
     needs a bid and an ask above zero. underlying_price is the price the row's Greeks rest on: TWS's own for
     "tws", else the underlying's last, mid or close.

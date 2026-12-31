@@ -5,7 +5,7 @@ the same commit as each pass. What paper TWS actually returned is recorded in
 [tws-findings.md](tws-findings.md); the plan is the
 [build brief](specs/ngv-tws-mcp-build-brief.md).
 
-**Last updated 2026-12-31: 8 of 10 tools done.**
+**Last updated 2026-12-31: 8 of 10 tools built; the stock-option half of `get_option_quotes` is owed.**
 
 ## The loop
 
@@ -158,7 +158,7 @@ checked on paper until one is added.
 | `replaceFA` is outside the order lock                                           | Deferred; see [tws-findings.md](tws-findings.md)                                                      |
 | Parity comparison with the hosted IBKR connector                                | Done for `get_account_balances` and `get_option_chain`; four built tools to go                        |
 | Model Greeks on an option snapshot versus a short stream                        | Settled 2026-12-31: a short stream; a snapshot ends after 11 s; [tws-findings.md](tws-findings.md)    |
-| `get_option_quotes` for stock options in the regular session                    | Owed: only closed AAPL was seen, where TWS sends closes and almost no Greeks                          |
+| `get_option_quotes` for stock options in the regular session                    | Owed; run AAPL after 09:30 New York on a trading day. Closed AAPL gave closes and almost no Greeks    |
 | `get_option_quotes` on delayed data                                             | Unverified: nothing on the paper account is served delayed any more                                   |
 | `get_option_quotes` holds streaming lines (40 options and their underlyings)    | For 4 s at most. Needs Weston's agreement; server spec amended in the same PR. Limit not provoked     |
 | `option_midpoint_iv`, a field of the IBKR connector's snapshot                  | Left out: TWS has no such tick. Needs Weston's agreement                                              |
@@ -173,7 +173,7 @@ checked on paper until one is added.
 | black and isort disagree on import lines of 88 to 160 characters                | Worked around in two test files; repo config unchanged                                                |
 | `TWS_REQUEST_TIMEOUT` is not in the build brief's settings list                 | Added in code; brief not updated                                                                      |
 | `account.py` is a new module the build brief and `AGENTS.md` layout do not list | Added in code; brief and layout not updated                                                           |
-| Default risk-free rate (`TWS_RATE`, 0.04)                                       | Needs Weston's decision before shipping                                                               |
+| Default risk-free rate (`TWS_RATE`, 0.04)                                       | Fixed in v1 (2026-12-31); a curve is [#33](https://github.com/westonplatter/ngv-tws-mcp/issues/33)    |
 | `get_account_balances` on a live trading account                                | Unchecked; confirm account updates answer the same way                                                |
 | `get_account_balances` with a second currency, and with several accounts        | Unchecked; several accounts fail safe in the fake, not on TWS; see [tws-findings.md](tws-findings.md) |
 | `settled_cash` matches IBKR's connector on one comparison only                  | Recheck with a trade settling on paper, on a weekday                                                  |

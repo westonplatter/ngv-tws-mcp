@@ -421,6 +421,17 @@ def model_greeks(ticker: Any) -> dict[str, Any] | None:
     return {"iv": price(g.impliedVol)} | values | {"model_price": price(g.optPrice), "underlying_price": price(g.undPrice)}
 
 
+def rate_for(expiry: datetime, rate: float) -> float:
+    """The risk-free rate for an option expiring at expiry: the one place the computed Greeks get their rate.
+
+    Today it is the constant given (TWS_RATE, 0.04 by default), whatever the expiry. A curve lookup by expiry
+    would replace this body and nothing else (issue 33). TWS's own model Greeks use a rate table inside TWS
+    that the API does not show, so a computed row and a TWS row need not rest on the same rate.
+    """
+    del expiry  # unused until rates vary by expiry
+    return rate
+
+
 def computed_greeks(details: ContractDetails, mid: float | None, underlying: float | None, rate: float, at: datetime) -> tuple[dict[str, Any] | None, str]:
     """Greeks solved from the mid, under the same flat names, or None and the reason in words.
 
@@ -436,12 +447,14 @@ def computed_greeks(details: ContractDetails, mid: float | None, underlying: flo
     if underlying is None:
         return None, "TWS sent no model Greeks in time, and no underlying price to compute them from."
     expiry, _exact = contracts.option_expiry(details)
-    inputs = greeks.OptionInputs(right=c.right, underlying=underlying, strike=c.strike, years=greeks.years_to_expiry(expiry, at), rate=rate)
+    used = rate_for(expiry, rate)
+    inputs = greeks.OptionInputs(right=c.right, underlying=underlying, strike=c.strike, years=greeks.years_to_expiry(expiry, at), rate=used)
     solved = greeks.implied_greeks("black76" if c.secType == "FOP" else "black_scholes", inputs, mid / (details.priceMagnifier or 1))
     if solved.value is None:
         return None, f"TWS sent no model Greeks in time, and none can be computed: {solved.reason}."
     v = solved.value
-    found = {"iv": solved.iv, "delta": v.delta, "gamma": v.gamma, "theta": v.theta, "vega": v.vega, "model_price": v.price, "underlying_price": underlying}
+    found = {"iv": solved.iv, "delta": v.delta, "gamma": v.gamma, "theta": v.theta, "vega": v.vega, "model_price": v.price}
+    found |= {"underlying_price": underlying, "rate": used}
     return found, "TWS sent no model Greeks in time; these are computed from the mid."
 
 
@@ -454,11 +467,12 @@ def option_quote(  # noqa: PLR0913 - one option, its ticker, and what the fallba
     """One option as JSON: what it is, its prices, then iv and Greeks from TWS's model, else computed, else null with a reason.
 
     The row says which contract it is (symbol, expiry, strike, right, trading_class, multiplier, currency,
-    underlying), so rows of different classes, expiries or underlyings can share one answer. mid needs a
+    exchange, underlying), so rows of different classes, expiries or underlyings can share one answer. mid needs a
     bid and an ask above zero: a one-sided quote is not a price. Prices are as TWS quotes them; strike,
     underlying_price, the Greeks and model_price are in the strike's unit (they differ where price_magnifier
     is not 1). underlying_price is the price the row's Greeks rest on: TWS's own for model Greeks, else the
-    one given. under is the underlying's contract, for its name.
+    one given. under is the underlying's contract, for its name. rate is the rate a computed row used, and
+    null on any other row: TWS does not say which rate its model used.
     """
     c = details.contract
     assert c is not None  # nosec B101 — narrows the type for TWS details, which always carry a contract
@@ -472,6 +486,7 @@ def option_quote(  # noqa: PLR0913 - one option, its ticker, and what the fallba
         "trading_class": c.tradingClass,
         "multiplier": contracts._as_float(c.multiplier),
         "currency": c.currency,
+        "exchange": c.exchange,
         "underlying": ((under.localSymbol or under.symbol) if under else details.underSymbol) or None,
         "price_magnifier": int(details.priceMagnifier or 1),
         "contract_id": c.conId,
@@ -488,10 +503,10 @@ def option_quote(  # noqa: PLR0913 - one option, its ticker, and what the fallba
         found, note = computed_greeks(details, mid, underlying, rate, at)
         source = "computed"
     if found is None:
-        return row | NO_GREEKS | {"greeks_source": None, "underlying_price": underlying, "note": note}
+        return row | NO_GREEKS | {"greeks_source": None, "underlying_price": underlying, "rate": None, "note": note}
     if found["underlying_price"] is None:
         found = found | {"underlying_price": underlying}
-    return row | found | {"greeks_source": source} | ({"note": note} if note else {})
+    return row | {"rate": None} | found | {"greeks_source": source} | ({"note": note} if note else {})
 
 
 def _quotes_note(found: list[ContractDetails], rows: list[dict[str, Any]], rate: float, wait: float) -> str | None:
@@ -507,7 +522,7 @@ def _quotes_note(found: list[ContractDetails], rows: list[dict[str, Any]], rate:
         kinds = {d.contract.secType for d in computed if d.contract}
         models = [text for kind, text in (("FOP", "Black-76 on the futures price"), ("OPT", "Black-Scholes with no dividends")) if kind in kinds]
         notes.append(
-            f"Computed rows use {' and '.join(models)} at a rate of {rate:.2%}, with iv solved from the mid. "
+            f"Computed rows use {' and '.join(models)} at the fixed TWS_RATE rate ({rate:.2%}; each row's rate says so), with iv solved from the mid. "
             "The model ignores early exercise, so they are approximate for American options."
         )
         if not all(contracts.option_expiry(d)[1] for d in computed):

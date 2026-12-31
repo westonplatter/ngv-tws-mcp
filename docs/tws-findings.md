@@ -413,6 +413,10 @@ Not settled by this probe:
   per underlying, for at most 4 s. What TWS does near its limit (100 lines by
   default) was not provoked. Forty contract ids on forty underlyings would be
   80 lines.
+- **The rate.** Computed Greeks use one fixed rate, the `TWS_RATE` setting
+  (0.04 by default), which each computed row reports as `rate`. TWS's own
+  Greeks use a rate table inside TWS that the API does not show. A rate
+  curve is deferred to issue 33.
 - **Early exercise.** Deep in-the-money American options, where the computed
   fallback is weakest, were not probed.
 - **A strike one class lacks.** When two classes list a date and only one
