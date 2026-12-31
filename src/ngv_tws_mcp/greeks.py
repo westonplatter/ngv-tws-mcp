@@ -1,4 +1,6 @@
-"""Local option pricing and Greeks: the fallback when TWS sends no model Greeks.
+"""Local option pricing and Greeks, and the position and book arithmetic on top of them.
+
+Pricing is the fallback when TWS sends no model Greeks.
 
 Futures options use Black-76 on the futures price. Stock options use Black-Scholes with a
 continuous dividend yield. Both are European models: they ignore early exercise, so the
@@ -6,13 +8,17 @@ numbers are approximate for American options, most of all deep in the money.
 
 Units follow TWS: vega per 1 volatility point, theta per calendar day. Time is in years
 (calendar days over 365). Plain `math`, no TWS calls; inputs are numbers.
+
+`position_greeks` scales per-contract Greeks to one position and `book_risk` nets positions per
+underlying and in total. Every multiplier is an input from TWS contract details; none is a
+constant here.
 """
 
 import math
-from collections.abc import Callable
+from collections.abc import Callable, Iterable, Mapping
 from dataclasses import dataclass
 from datetime import datetime
-from typing import Literal
+from typing import Any, Literal
 
 Right = Literal["C", "P"]
 Model = Literal["black76", "black_scholes"]
@@ -22,6 +28,15 @@ VOL_MIN = 0.0001
 VOL_MAX = 10.0
 SECONDS_PER_YEAR = 365 * 24 * 3600
 _SQRT_2PI = math.sqrt(2.0 * math.pi)
+# TWS security types whose risk is the underlying itself: delta 1 per contract or share, no other Greek.
+LINEAR_SEC_TYPES = ("FUT", "STK")
+# The currency of the book's total row. Rows in another currency are reported but not added in.
+TOTAL_CURRENCY = "USD"
+# Decimal places of every figure `book_risk` returns: enough to add rows up, no float noise.
+RISK_DECIMALS = 6
+_OPTION_GREEKS = ("delta", "gamma", "theta", "vega")
+_ROW_FIELDS = ("delta", "gamma", "dollar_delta", "dollar_theta", "dollar_vega")
+_TOTAL_FIELDS = ("dollar_delta", "dollar_theta", "dollar_vega")
 
 
 @dataclass(frozen=True)
@@ -238,3 +253,234 @@ def implied_greeks(model: Model, inp: OptionInputs, mid: float) -> ImpliedResult
             break
     iv = 0.5 * (low + high)
     return ImpliedResult(iv, price_fn(inp, iv), None)
+
+
+# Position and book risk
+
+
+@dataclass(frozen=True)
+class Position:
+    """One position as the risk maths needs it. Every number comes from TWS; nothing is looked up.
+
+    `label` names the position in the output when it has to be called out, such as a local
+    symbol. `underlying` is the underlying root TWS reports (MES, CL, AAPL) and is what rows
+    group by. `sec_type` is TWS's: FUT and STK are delta 1 and need no Greeks; anything else
+    needs them. `quantity` is signed, negative for a short. `multiplier` is the position's own
+    contract multiplier (1 for a stock) and `underlying_multiplier` the underlying's (the
+    future's for a futures option, 1 for a stock option, its own for a future or a stock).
+    `underlying_price` is the futures price or the spot.
+
+    `delta`, `gamma`, `theta` and `vega` are per contract in TWS units (theta per calendar day,
+    vega per 1 volatility point), from TWS or the local model. Leave them None when neither gave
+    any and put why in `reason`.
+    """
+
+    label: str
+    underlying: str
+    sec_type: str
+    currency: str
+    quantity: float
+    multiplier: float
+    underlying_multiplier: float
+    underlying_price: float | None = None
+    delta: float | None = None
+    gamma: float | None = None
+    theta: float | None = None
+    vega: float | None = None
+    reason: str | None = None
+
+
+@dataclass(frozen=True)
+class PositionGreeks:
+    """Greeks of one whole position. A figure is None when an input it needs is missing.
+
+    `delta` is in underlying units: futures contracts for a futures root, shares for a stock.
+    `gamma` is the change in `delta` for a one-point move in the underlying. `dollar_delta` is
+    `delta` valued at the underlying price, `dollar_theta` is per calendar day and `dollar_vega`
+    per 1 volatility point, all in the position's own currency. A short position has the sign
+    of its quantity. `reason` says in words what was missing, or is None when nothing was.
+    """
+
+    delta: float | None
+    gamma: float | None
+    dollar_delta: float | None
+    dollar_theta: float | None
+    dollar_vega: float | None
+    reason: str | None
+
+
+def _finite(value: float | None) -> float | None:
+    """The value, or None when it is missing, NaN or infinite."""
+    return value if value is not None and math.isfinite(value) else None
+
+
+def _positive(value: float | None) -> float | None:
+    """The value, or None when it is missing, non-finite, zero or negative."""
+    checked = _finite(value)
+    return checked if checked is not None and checked > 0 else None
+
+
+def _product(*factors: float | None) -> float | None:
+    """The product of the factors, or None when any of them is missing."""
+    result = 1.0
+    for factor in factors:
+        if factor is None:
+            return None
+        result *= factor
+    return result
+
+
+def _missing_reason(position: Position, inputs: Mapping[str, float | None]) -> str | None:
+    """In words, which inputs of a position were missing or unusable. None when all were there."""
+    greeks = [name for name in _OPTION_GREEKS if inputs[name] is None]
+    others = [name for name in inputs if name not in _OPTION_GREEKS and inputs[name] is None]
+    parts: list[str] = []
+    if len(greeks) == len(_OPTION_GREEKS):
+        parts.append(f"no Greeks: {position.reason}" if position.reason else "no Greeks")
+    elif greeks:
+        parts.append(f"no {', '.join(greeks)}")
+    if others:
+        parts.append(f"no usable {', '.join(others)}")
+    return "; ".join(parts) or None
+
+
+def position_greeks(position: Position) -> PositionGreeks:
+    """Scale per-contract Greeks to a whole position.
+
+    With per-contract delta, gamma, theta and vega, quantity q, multiplier m, underlying
+    multiplier m_u and underlying price S: `delta` = delta q m / m_u, `gamma` = gamma q m / m_u,
+    `dollar_delta` = delta q m S, `dollar_theta` = theta q m, `dollar_vega` = vega q m. A future
+    counts as delta 1 per contract and a stock as delta 1 per share, with no gamma, theta or
+    vega; Greeks passed for either are ignored.
+
+    Never raises on bad market data. A figure whose inputs are missing, NaN or infinite, or
+    whose multiplier is zero or negative, is None and `reason` says which input it was. A zero
+    is only ever a computed zero. Option Greeks from the local model ignore early exercise, so
+    what is scaled here is approximate for American options.
+    """
+    if position.sec_type in LINEAR_SEC_TYPES:
+        per_contract: tuple[float | None, ...] = (1.0, 0.0, 0.0, 0.0)
+    else:
+        per_contract = (position.delta, position.gamma, position.theta, position.vega)
+    delta, gamma, theta, vega = (_finite(value) for value in per_contract)
+    quantity = _finite(position.quantity)
+    multiplier = _positive(position.multiplier)
+    under_multiplier = _positive(position.underlying_multiplier)
+    price = _finite(position.underlying_price)
+    per_underlying = None if under_multiplier is None else 1.0 / under_multiplier
+    inputs = {
+        "delta": delta,
+        "gamma": gamma,
+        "theta": theta,
+        "vega": vega,
+        "quantity": quantity,
+        "multiplier": multiplier,
+        "underlying_multiplier": under_multiplier,
+        "underlying_price": price,
+    }
+    return PositionGreeks(
+        delta=_product(delta, quantity, multiplier, per_underlying),
+        gamma=_product(gamma, quantity, multiplier, per_underlying),
+        dollar_delta=_product(delta, quantity, multiplier, price),
+        dollar_theta=_product(theta, quantity, multiplier),
+        dollar_vega=_product(vega, quantity, multiplier),
+        reason=_missing_reason(position, inputs),
+    )
+
+
+def _net(values: list[float | None]) -> float | None:
+    """The sum of the figures that exist. None when every one of them was missing.
+
+    An empty list sums to zero: no position is no risk. A list of nothing but missing figures
+    is unknown, not zero.
+    """
+    present = [value for value in values if value is not None]
+    if values and not present:
+        return None
+    return round(math.fsum(present), RISK_DECIMALS)
+
+
+def _left_out(label: str, greeks: PositionGreeks, fields: tuple[str, ...]) -> dict[str, Any] | None:
+    """The entry that names a position missing from some of `fields`, or None when it is in all."""
+    absent = [name for name in fields if getattr(greeks, name) is None]
+    if not absent:
+        return None
+    return {"position": label, "reason": greeks.reason, "left_out_of": absent}
+
+
+def _micro_equivalent(delta: float | None, own: float | None, micro: float | None) -> float | None:
+    """A delta restated in micro contracts, by the ratio of the two TWS multipliers."""
+    if delta is None or own is None or micro is None:
+        return None
+    return round(delta * own / micro, RISK_DECIMALS)
+
+
+def book_risk(
+    positions: Iterable[Position],
+    *,
+    micro_roots: Mapping[str, str] | None = None,
+    multipliers: Mapping[str, float] | None = None,
+) -> dict[str, Any]:
+    """Net the book's Greeks per underlying and in total.
+
+    Returns `underlyings`, one row per underlying root and currency in alphabetical order, and
+    `total`. A row holds `underlying`, `currency`, `positions` (how many), the five figures of
+    `PositionGreeks` summed over its positions, `incomplete`, `missing` and `in_total`. ES and
+    MES are different roots, so they are different rows. `total` holds `currency`, `positions`,
+    `dollar_delta`, `dollar_theta`, `dollar_vega`, `incomplete`, `missing` and `excluded`. Gamma
+    is not in the total: it does not add across underlyings.
+
+    A position that lacks a figure is left out of that sum and never counted as zero. Its row,
+    and the total if the figure is one of the total's, is marked `incomplete`, and `missing`
+    names the position with the reason and the sums it is `left_out_of`. A sum no position
+    could contribute to is None.
+
+    A row not in USD is reported in its own currency with `in_total` false, and `total` lists
+    it under `excluded`. Nothing is converted.
+
+    `micro_roots` maps a full-size futures root to its micro (`contracts.MICRO_ROOTS`). Both
+    rows of a pair get a column named for the micro, `mes_equivalent` for ES and MES: the row's
+    `delta` in micro contracts, so the column adds across the pair. The ratio is the row's
+    underlying multiplier over the micro's, both from TWS: taken from the positions, or from
+    `multipliers` (root to multiplier) for a root the book does not hold. The column is None
+    when either multiplier is unknown.
+    """
+    pairs = dict(micro_roots or {})
+    known = {root: value for root, raw in (multipliers or {}).items() if (value := _positive(raw)) is not None}
+    groups: dict[tuple[str, str], list[tuple[Position, PositionGreeks]]] = {}
+    for position in positions:
+        groups.setdefault((position.underlying, position.currency), []).append((position, position_greeks(position)))
+        under_multiplier = _positive(position.underlying_multiplier)
+        if under_multiplier is not None:
+            known[position.underlying] = under_multiplier
+
+    rows: list[dict[str, Any]] = []
+    totalled: list[tuple[Position, PositionGreeks]] = []
+    excluded: list[dict[str, Any]] = []
+    for (underlying, currency), members in sorted(groups.items()):
+        row: dict[str, Any] = {"underlying": underlying, "currency": currency, "positions": len(members)}
+        for name in _ROW_FIELDS:
+            row[name] = _net([getattr(greeks, name) for _, greeks in members])
+        micro = pairs.get(underlying, underlying if underlying in pairs.values() else None)
+        if micro is not None:
+            row[f"{micro.lower()}_equivalent"] = _micro_equivalent(row["delta"], known.get(underlying), known.get(micro))
+        missing = [entry for position, greeks in members if (entry := _left_out(position.label, greeks, _ROW_FIELDS))]
+        row["incomplete"] = bool(missing)
+        row["missing"] = missing
+        row["in_total"] = currency == TOTAL_CURRENCY
+        rows.append(row)
+        if currency == TOTAL_CURRENCY:
+            totalled.extend(members)
+        else:
+            excluded.append({"underlying": underlying, "currency": currency, "reason": f"not in {TOTAL_CURRENCY}; no currency conversion"})
+
+    total: dict[str, Any] = {"currency": TOTAL_CURRENCY, "positions": len(totalled)}
+    for name in _TOTAL_FIELDS:
+        total[name] = _net([getattr(greeks, name) for _, greeks in totalled])
+    total_missing = [
+        {"underlying": position.underlying, **entry} for position, greeks in totalled if (entry := _left_out(position.label, greeks, _TOTAL_FIELDS))
+    ]
+    total["incomplete"] = bool(total_missing)
+    total["missing"] = total_missing
+    total["excluded"] = excluded
+    return {"underlyings": rows, "total": total}

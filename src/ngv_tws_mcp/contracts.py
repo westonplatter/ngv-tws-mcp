@@ -57,6 +57,11 @@ FUTURES_EXCHANGES: dict[str, str] = {
     "M6E": "CME",
 }
 
+# Full-size futures root -> its micro. `greeks.book_risk` restates a pair's delta in micro contracts
+# (the `mes_equivalent` column). Only the pairing lives here: the ratio comes from the two TWS
+# multipliers. Adding a pair is one line, such as "NQ": "MNQ".
+MICRO_ROOTS: dict[str, str] = {"ES": "MES"}
+
 # Common exchange-style roots -> IB roots.
 ALIASES: dict[str, str] = {"6E": "EUR", "6J": "JPY", "6B": "GBP", "6A": "AUD", "6C": "CAD", "6S": "CHF"}
 
