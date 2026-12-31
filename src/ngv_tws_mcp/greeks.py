@@ -408,26 +408,14 @@ def _left_out(label: str, greeks: PositionGreeks, fields: tuple[str, ...]) -> di
     return {"position": label, "reason": greeks.reason, "left_out_of": absent}
 
 
-def _micro_equivalent(delta: float | None, own: float | None, micro: float | None) -> float | None:
-    """A delta restated in micro contracts, by the ratio of the two TWS multipliers."""
-    if delta is None or own is None or micro is None:
-        return None
-    return round(delta * own / micro, RISK_DECIMALS)
-
-
-def book_risk(
-    positions: Iterable[Position],
-    *,
-    micro_roots: Mapping[str, str] | None = None,
-    multipliers: Mapping[str, float] | None = None,
-) -> dict[str, Any]:
+def book_risk(positions: Iterable[Position]) -> dict[str, Any]:
     """Net the book's Greeks per underlying and in total.
 
     Returns `underlyings`, one row per underlying root and currency in alphabetical order, and
     `total`. A row holds `underlying`, `currency`, `multiplier`, `positions` (how many), the five
     figures of `PositionGreeks` summed over its positions, `incomplete`, `missing` and `in_total`.
     `multiplier` is the underlying's, as TWS gave it on the row's positions: dollars per point for
-    one unit of `delta`, so rows on related roots can be compared. It is None when the positions
+    one unit of `delta`. It is None when the positions
     give none or disagree. ES and MES are different roots, so they are different rows. `total` holds `currency`, `positions`,
     `dollar_delta`, `dollar_theta`, `dollar_vega`, `incomplete`, `missing` and `excluded`. Gamma
     is not in the total: it does not add across underlyings.
@@ -440,21 +428,13 @@ def book_risk(
     A row not in USD is reported in its own currency with `in_total` false, and `total` lists
     it under `excluded`. Nothing is converted.
 
-    `micro_roots` maps a full-size futures root to its micro (`contracts.MICRO_ROOTS`). Both
-    rows of a pair get a column named for the micro, `mes_equivalent` for ES and MES: the row's
-    `delta` in micro contracts, so the column adds across the pair. The ratio is the row's
-    underlying multiplier over the micro's, both from TWS: taken from the positions, or from
-    `multipliers` (root to multiplier) for a root the book does not hold. The column is None
-    when either multiplier is unknown.
+    Related roots such as ES and MES are compared and netted by `dollar_delta`, which works for
+    any pair of instruments. Nothing here knows which roots are related: there is no table of
+    them and no contract-equivalent column. `multiplier` is there for a reader who wants one.
     """
-    pairs = dict(micro_roots or {})
-    known = {root: value for root, raw in (multipliers or {}).items() if (value := _positive(raw)) is not None}
     groups: dict[tuple[str, str], list[tuple[Position, PositionGreeks]]] = {}
     for position in positions:
         groups.setdefault((position.underlying, position.currency), []).append((position, position_greeks(position)))
-        under_multiplier = _positive(position.underlying_multiplier)
-        if under_multiplier is not None:
-            known[position.underlying] = under_multiplier
 
     rows: list[dict[str, Any]] = []
     totalled: list[tuple[Position, PositionGreeks]] = []
@@ -469,9 +449,6 @@ def book_risk(
         }
         for name in _ROW_FIELDS:
             row[name] = _net([getattr(greeks, name) for _, greeks in members])
-        micro = pairs.get(underlying, underlying if underlying in pairs.values() else None)
-        if micro is not None:
-            row[f"{micro.lower()}_equivalent"] = _micro_equivalent(row["delta"], known.get(underlying), known.get(micro))
         missing = [entry for position, greeks in members if (entry := _left_out(position.label, greeks, _ROW_FIELDS))]
         row["incomplete"] = bool(missing)
         row["missing"] = missing

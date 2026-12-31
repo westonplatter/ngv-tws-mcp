@@ -167,7 +167,6 @@ checked on paper until one is added.
 | `get_account_balances` with a second currency, and with several accounts        | Unchecked; several accounts fail safe in the fake, not on TWS; see [tws-findings.md](tws-findings.md) |
 | `settled_cash` matches IBKR's connector on one comparison only                  | Recheck with a trade settling on paper, on a weekday                                                  |
 | Computed Greeks: early exercise, dividends, TWS's own rate                      | Unverified; yield defaults to 0; TWS comparison waits for `get_option_quotes`                         |
-| `book_risk`: `mes_equivalent` pairs ES with MES only                            | Null without an MES multiplier from TWS; another pair is one line in `contracts.MICRO_ROOTS`          |
 | `book_risk` on paper: stock rows, a second currency, real multipliers           | Unverified; tested on made-up figures. Waits for `get_portfolio_risk`                                 |
 | `get_price_history` not compared with the connector                             | Its market data refused every call on 2026-12-19; compare bar field names and values when it answers  |
 | `get_price_history` pacing limits and delayed-history lag                       | Unseen; the lag needs an open market. See [tws-findings.md](tws-findings.md)                          |

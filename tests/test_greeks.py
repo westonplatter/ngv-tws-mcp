@@ -8,7 +8,6 @@ from datetime import datetime, timedelta, timezone
 import pytest
 
 from ngv_tws_mcp import greeks
-from ngv_tws_mcp.contracts import FUTURES_EXCHANGES, MICRO_ROOTS
 from ngv_tws_mcp.greeks import OptionInputs, OptionValue, Position, Right
 
 F, K, T, VOL, RATE, DIV = 5000.0, 4950.0, 0.25, 0.18, 0.04, 0.015
@@ -391,7 +390,7 @@ def test_an_unusable_multiplier_gives_no_figure_and_never_raises(bad: float) -> 
 
 
 def test_book_groups_a_mixed_book_by_underlying_root() -> None:
-    result = greeks.book_risk(mixed_book(), micro_roots=MICRO_ROOTS)
+    result = greeks.book_risk(mixed_book())
     # One row per root, alphabetical; ES and MES stay separate.
     assert [row["underlying"] for row in result["underlyings"]] == ["AAPL", "CL", "ES", "MES"]
     expected = {
@@ -419,7 +418,7 @@ def test_book_rows_carry_the_underlying_multiplier_from_the_positions() -> None:
 
 
 def test_book_total_row_is_dollar_delta_theta_and_vega() -> None:
-    result = greeks.book_risk(mixed_book(), micro_roots=MICRO_ROOTS)
+    result = greeks.book_risk(mixed_book())
     total = result["total"]
     assert total == {
         "currency": "USD",
@@ -439,52 +438,27 @@ def test_book_total_row_is_dollar_delta_theta_and_vega() -> None:
 
 def test_book_result_does_not_depend_on_position_order() -> None:
     book = mixed_book()
-    assert greeks.book_risk(reversed(book), micro_roots=MICRO_ROOTS) == greeks.book_risk(book, micro_roots=MICRO_ROOTS)
+    assert greeks.book_risk(reversed(book)) == greeks.book_risk(book)
 
 
-def test_book_mes_equivalent_is_on_both_rows_of_the_pair_only() -> None:
-    rows = rows_by_root(greeks.book_risk(mixed_book(), micro_roots=MICRO_ROOTS))
-    assert rows["ES"]["mes_equivalent"] == pytest.approx(-13.0)  # -1.3 ES at 50 over 5
-    assert rows["MES"]["mes_equivalent"] == rows["MES"]["delta"]
-    assert "mes_equivalent" not in rows["CL"] and "mes_equivalent" not in rows["AAPL"]
-    # No pairing table, no column.
-    assert all("mes_equivalent" not in row for row in greeks.book_risk(mixed_book())["underlyings"])
-
-
-def test_book_mes_equivalent_ratio_comes_from_the_two_multipliers() -> None:
-    # Made-up multipliers of 60 and 4: the ratio is 15, so nothing assumes ten.
-    book = [future("ESH7", "ES", 2, 60.0, MES_PX), future("MESH7", "MES", 1, 4.0, MES_PX)]
-    assert rows_by_root(greeks.book_risk(book, micro_roots=MICRO_ROOTS))["ES"]["mes_equivalent"] == pytest.approx(30.0)
-
-
-def test_book_mes_equivalent_without_a_micro_position() -> None:
-    book = [future("ESH7", "ES", -1, 50.0, MES_PX)]
-    # The micro's multiplier is unknown: no figure, never an assumed ratio.
-    assert greeks.book_risk(book, micro_roots=MICRO_ROOTS)["underlyings"][0]["mes_equivalent"] is None
-    # Passed in from TWS contract details: the figure is there.
-    with_micro = greeks.book_risk(book, micro_roots=MICRO_ROOTS, multipliers={"MES": 5.0})
-    assert with_micro["underlyings"][0]["mes_equivalent"] == pytest.approx(-10.0)
-    unusable = greeks.book_risk(book, micro_roots=MICRO_ROOTS, multipliers={"MES": math.nan})
-    assert unusable["underlyings"][0]["mes_equivalent"] is None
-
-
-def test_book_pairing_table_extends_by_one_entry() -> None:
-    book = [future("CLG7", "CL", 1, 1000.0, CL_PX), future("MCLG7", "MCL", -3, 100.0, CL_PX)]
-    rows = rows_by_root(greeks.book_risk(book, micro_roots={**MICRO_ROOTS, "CL": "MCL"}))
-    assert rows["CL"]["mcl_equivalent"] == pytest.approx(10.0) and rows["MCL"]["mcl_equivalent"] == -3.0
-    assert "mes_equivalent" not in rows["CL"]
-
-
-def test_micro_roots_pairs_listed_futures_roots() -> None:
-    assert MICRO_ROOTS["ES"] == "MES"
-    for full_size, micro in MICRO_ROOTS.items():
-        assert full_size in FUTURES_EXCHANGES and micro in FUTURES_EXCHANGES and full_size != micro
+def test_book_nets_related_roots_by_dollar_delta_not_contract_equivalents() -> None:
+    # Short one ES, long seven MES: the same index at 50 and at 5 dollars a point.
+    book = [future("ESH7", "ES", -1, 50.0, MES_PX), future("MESH7", "MES", 7, 5.0, MES_PX)]
+    result = greeks.book_risk(book)
+    rows = rows_by_root(result)
+    assert (rows["ES"]["dollar_delta"], rows["MES"]["dollar_delta"]) == (-300000.0, 210000.0)
+    # Dollar delta is what nets the two: short 90,000 dollars of index, three MES short of flat.
+    assert rows["ES"]["dollar_delta"] + rows["MES"]["dollar_delta"] == result["total"]["dollar_delta"] == -90000.0
+    # The rows stay apart in contracts, and nothing restates one root in another's contracts.
+    assert (rows["ES"]["delta"], rows["MES"]["delta"]) == (-1.0, 7.0)
+    assert not [key for row in result["underlyings"] for key in row if key.endswith("_equivalent")]
+    assert not [key for row in greeks.book_risk(mixed_book())["underlyings"] for key in row if key.endswith("_equivalent")]
 
 
 def test_book_names_a_position_without_greeks_and_leaves_it_out() -> None:
     book = [*mixed_book(), option("ES C6200", "ES", -4, 50.0, MES_PX, None, reason="mid is at or under discounted intrinsic value")]
-    result = greeks.book_risk(book, micro_roots=MICRO_ROOTS)
-    complete = greeks.book_risk(mixed_book(), micro_roots=MICRO_ROOTS)
+    result = greeks.book_risk(book)
+    complete = greeks.book_risk(mixed_book())
     row, was = rows_by_root(result)["ES"], rows_by_root(complete)["ES"]
     reason = "no Greeks: mid is at or under discounted intrinsic value"
     figures = ["delta", "gamma", "dollar_delta", "dollar_theta", "dollar_vega"]
@@ -533,14 +507,14 @@ def test_book_row_incomplete_in_contracts_only_does_not_mark_the_total() -> None
 def test_book_non_usd_row_is_reported_and_left_out_of_the_total() -> None:
     euro_option = replace(option("OESX C5100", "ESTX50", 1, 10.0, 5000.0, (0.5, 0.001, -1.0, 4.0)), currency="EUR")
     euro = [future("FESXH7", "ESTX50", 2, 10.0, 5000.0, "EUR"), euro_option]
-    result = greeks.book_risk([*mixed_book(), *euro], micro_roots=MICRO_ROOTS)
+    result = greeks.book_risk([*mixed_book(), *euro])
     row = rows_by_root(result)["ESTX50"]
     # The row is whole, in its own currency.
     assert (row["currency"], row["in_total"], row["incomplete"]) == ("EUR", False, False)
     assert row["delta"] == pytest.approx(2.5) and row["dollar_delta"] == pytest.approx(2.5 * 10 * 5000.0)
     assert row["dollar_theta"] == pytest.approx(-10.0)
     # The total is the USD book's, says what it left out, and is not incomplete for it.
-    total, usd_only = result["total"], greeks.book_risk(mixed_book(), micro_roots=MICRO_ROOTS)["total"]
+    total, usd_only = result["total"], greeks.book_risk(mixed_book())["total"]
     assert total["excluded"] == [{"underlying": "ESTX50", "currency": "EUR", "reason": "not in USD; no currency conversion"}]
     assert {**total, "excluded": []} == usd_only
 
@@ -553,7 +527,7 @@ def test_book_same_root_in_two_currencies_stays_two_rows() -> None:
 
 
 def test_book_empty() -> None:
-    assert greeks.book_risk([], micro_roots=MICRO_ROOTS) == {
+    assert greeks.book_risk([]) == {
         "underlyings": [],
         "total": {
             "currency": "USD",
