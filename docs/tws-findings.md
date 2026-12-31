@@ -153,8 +153,7 @@ contract ids and quantities equalled the TWS rows, so values could be compared
 in the session. Its `get_account_positions` takes no input and returns
 `positions`, a list with ten fields per row. The rows came sorted by
 description text. It returns no Greeks, no multiplier, no account id and no
-realized P&L. The tool is not built yet, so "Ours" below is what TWS can
-supply.
+realized P&L.
 
 | Connector field                 | TWS source                                         | Outcome                                                                                    |
 | ------------------------------- | -------------------------------------------------- | ------------------------------------------------------------------------------------------ |
@@ -181,6 +180,40 @@ supply.
   whose class settles into a later contract month, the date was that contract
   month with day 01. One observation.
 - A stock and a stock option: unseen.
+
+**The tool, built 2026-12-31 without Greeks.** By Weston's decisions that day:
+
+- The ten connector fields come first on every row, under IBKR's names.
+  `contract_description` is null, with a note, for a stock, a stock option
+  and a magnified root, whose text was never compared.
+- `average_cost` is added beside `average_price`: TWS's own figure, per
+  contract with the multiplier included, as the Account window shows it.
+- `daily_pnl` is included. Each call subscribes with `reqPnLSingle` per
+  position, takes the first value and cancels every subscription, whether
+  the call succeeds, times out or is cancelled. The wait is
+  `TWS_SNAPSHOT_TIMEOUT`. A position with no value in time has a null and a
+  note; the call does not fail.
+- Price, value and unrealized P&L are the portfolio items', never our own
+  quote. The result's note says they refresh about every three minutes.
+- `symbol` filters on the root, so `MES` returns MES futures and every
+  option on them, and not ES.
+- **Order differs from IBKR's on purpose.** IBKR sorts by description text;
+  ours is by expiry, nearest first, then root, right and strike, with
+  positions that have no expiry last.
+- Ours on top: `symbol`, `local_symbol`, `expiry`, `strike`, `right`,
+  `trading_class`, `multiplier`, `underlying`, `underlying_multiplier`,
+  `account`, `average_cost`, the per-contract Greeks, and the position's
+  figures from `greeks.position_greeks`. `asset_class` is TWS's `secType`, so
+  no separate `sec_type` is returned.
+- Greeks for options are not wired yet: those rows carry nulls and
+  `greeks_reason` says so. A future or a stock is delta 1 and is priced by
+  its own portfolio price.
+
+Compared again through the built tool, same account, the two read about a
+minute apart: contract ids, descriptions, quantities, currency, asset class
+and `average_price` equal on 6 of 6 rows; price, value, unrealized and daily
+P&L within what a minute's price move allows on 6 of 6. Two futures and four
+futures options only.
 
 Not settled by this probe:
 

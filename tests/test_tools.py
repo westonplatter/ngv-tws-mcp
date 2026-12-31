@@ -180,3 +180,60 @@ async def test_get_price_history_times_out_readably(wired: FakeIB) -> None:
     wired.hang.add("reqHistoricalDataAsync")
     is_error, text = await call("get_price_history", {"symbol": "AAPL"})
     assert is_error and "did not answer the price history request within 0.05 seconds" in text
+
+
+async def test_get_account_positions(wired: FakeIB) -> None:
+    is_error, out = await call("get_account_positions")
+    assert not is_error
+    assert out["account"] == ACCOUNT and out["count"] == 7 and "three minutes" in out["note"]
+    first = out["positions"][0]
+    assert list(first)[:10] == [
+        "contract_id",
+        "contract_description",
+        "position",
+        "market_price",
+        "market_value",
+        "currency",
+        "average_price",
+        "unrealized_pnl",
+        "daily_pnl",
+        "asset_class",
+    ]
+    assert first["expiry"] == "20270115" and out["positions"][-1]["asset_class"] == "STK"
+    assert wired.pnl_open == []
+
+
+async def test_get_account_positions_symbol_filter(wired: FakeIB) -> None:
+    is_error, out = await call("get_account_positions", {"symbol": "mes"})
+    assert not is_error and {row["symbol"] for row in out["positions"]} == {"MES"} and out["count"] == 3
+
+
+async def test_get_account_positions_empty_book(wired: FakeIB) -> None:
+    wired.book[ACCOUNT] = []
+    is_error, out = await call("get_account_positions")
+    assert not is_error and out["positions"] == [] and out["count"] == 0
+
+
+async def test_get_account_positions_several_accounts_is_readable(wired: FakeIB) -> None:
+    wired.accounts = [ACCOUNT, "U9999999"]
+    is_error, text = await call("get_account_positions")
+    assert is_error and "TWS manages 2 accounts" in text and "TWS_ACCOUNT" in text
+
+
+async def test_get_account_positions_times_out_readably(wired: FakeIB) -> None:
+    wired.hang.add("reqAccountUpdatesAsync")
+    is_error, text = await call("get_account_positions")
+    assert is_error and "did not answer the account positions request within 0.05 seconds" in text
+
+
+async def test_get_account_positions_slow_daily_pnl_times_out_and_cancels(wired: FakeIB) -> None:
+    wired.silent_pnl.add(400000003)  # the wait for daily P&L is longer than this test's request timeout
+    is_error, text = await call("get_account_positions")
+    assert is_error and "did not answer the account positions request" in text
+    assert wired.pnl_open == []
+
+
+async def test_get_account_positions_is_registered_read_only() -> None:
+    tool = next(t for t in await server.mcp.list_tools() if t.name == "get_account_positions")
+    assert tool.annotations is not None and tool.annotations.read_only_hint is True
+    assert set(tool.input_schema["properties"]) == {"symbol"}

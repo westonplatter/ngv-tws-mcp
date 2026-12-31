@@ -3,10 +3,11 @@
 import asyncio
 from collections.abc import Awaitable, Callable
 from datetime import UTC, date, datetime, timedelta
+from decimal import Decimal
 from typing import Any
 
-from ib_async import AccountValue, BarData, BarDataList, Contract, ContractDetails, Ticker
-from ib_async.objects import OptionChain
+from ib_async import AccountValue, BarData, BarDataList, Contract, ContractDetails, PortfolioItem, Ticker
+from ib_async.objects import OptionChain, PnLSingle
 
 ACCOUNT = "U1234567"
 
@@ -78,6 +79,7 @@ ONE_SIDED: dict[tuple[str, str, float], str] = {("MS2E", "20261211", 7200.0): "C
 # Option conIds are handed out at run time, one per (class, expiry, strike, right), continuing the anonymized
 # series 100 past its first value; no literal beyond the scanner's allowlist is needed.
 OPTION_IDS: dict[tuple[str, str, float, str], int] = {}
+OPTION_DETAILS: dict[int, ContractDetails] = {}  # every option's details by conId, so a held option can be asked for by id
 
 
 def option_con_id(tc: str, expiry: str, strike: float, right: str) -> int:
@@ -122,9 +124,11 @@ def _option(wanted: Contract, mult: str, right: str, under: ContractDetails | No
     )
     month = CONTRACT_MONTHS.get((tc, expiry), expiry[:6])
     uc = under.contract if under else None
-    return ContractDetails(
+    details = ContractDetails(
         contract=c, contractMonth=month, underConId=uc.conId if uc else 0, underSymbol=uc.localSymbol if uc else "", priceMagnifier=magnifier if under else 0
     )
+    OPTION_DETAILS[c.conId] = details
+    return details
 
 
 def extra_options(wanted: Contract, extras: list[tuple[str, str]]) -> list[ContractDetails]:
@@ -260,6 +264,13 @@ class FakeIB:
         self.history: dict[tuple[str, str], list[BarData]] = {}  # overrides HISTORY per (local symbol or symbol, what)
         self.refusals = dict(HISTORY_REFUSALS)  # (local symbol or symbol, what) -> (code, message, contract attached)
         self.history_noise: list[tuple[int, int, str, Contract | None]] = []  # errors for other requests, sent before each answer
+        self.book: dict[str, list[PortfolioItem]] = {}  # portfolio items per account; ACCOUNT falls back to PORTFOLIO
+        self._portfolio: dict[str, list[PortfolioItem]] = {}  # like ib_async: filled by the account-updates download only
+        self.daily_pnl = dict(DAILY_PNL)  # conId -> the daily P&L TWS sends for it
+        self.silent_pnl: set[int] = set()  # conIds whose daily P&L never arrives
+        self.pnl_open: list[int] = []  # conIds with a P&L subscription still open
+        self.pnl_asked: list[int] = []  # every P&L subscription, in order
+        self.silent_details: set[int] = set()  # conIds whose contract details come back empty
 
     async def connectAsync(self, host: str, port: int, **kwargs: Any) -> "FakeIB":
         self.connect_args = {"host": host, "port": port, **kwargs}
@@ -301,7 +312,25 @@ class FakeIB:
             if i == 0 and self.download_gate is not None:
                 await self.download_gate.wait()
             await asyncio.sleep(0)  # rows land one by one, so a partial download is visible
+        # Paper TWS 2026-12-31: the portfolio items arrive in the same download, before it ends.
+        self._portfolio[account] = list(self.book.get(account, PORTFOLIO if account == ACCOUNT else []))
         self.in_flight = None
+
+    def portfolio(self, account: str = "") -> list[PortfolioItem]:
+        # Like ib_async 3.1.0: empty until an account-updates download, and never a zero-quantity row.
+        return [item for acct, items in self._portfolio.items() if not account or acct == account for item in items if item.position]
+
+    def reqPnLSingle(self, account: str, modelCode: str, conId: int) -> PnLSingle:
+        """Like ib_async: returns at once with nothing filled; the first value lands a moment later."""
+        entry = PnLSingle(account, modelCode, conId)
+        self.pnl_asked.append(conId)
+        self.pnl_open.append(conId)
+        if conId not in self.silent_pnl:
+            asyncio.get_running_loop().call_soon(setattr, entry, "dailyPnL", self.daily_pnl.get(conId, 0.0))
+        return entry
+
+    def cancelPnLSingle(self, _account: str, _modelCode: str, conId: int) -> None:
+        self.pnl_open.remove(conId)
 
     def accountValues(self, account: str = "") -> list[AccountValue]:
         return [row for row in self._values.values() if not account or row.account == account]
@@ -356,6 +385,9 @@ class FakeIB:
 
     async def _contract_details(self, req_id: int, contract: Contract) -> list[ContractDetails]:
         await self._maybe_hang("reqContractDetailsAsync")
+        if contract.conId:  # a contract with its id, as a position carries it: TWS answers with that one contract
+            self.requests.append(contract)
+            return [] if contract.conId in self.silent_details else [d for d in (by_con_id(contract.conId),) if d is not None]
         if contract.secType not in ("FOP", "OPT"):
             self.requests.append(contract)
             return list(CONTRACT_DETAILS.get((contract.secType, contract.symbol, contract.exchange), []))
@@ -420,6 +452,40 @@ TICKERS: dict[str, Ticker] = {
     "ZCH7": Ticker(close=441.5, marketDataType=1, time=_AT),  # cents, like the chain's strikes
     "ZCZ7": Ticker(close=452.0, marketDataType=1, time=_AT),
 }
+
+
+def by_con_id(con_id: int) -> ContractDetails | None:
+    return OPTION_DETAILS.get(con_id) or _underlying(con_id)
+
+
+def _held(  # noqa: PLR0913 - one argument per portfolio figure
+    details: ContractDetails, quantity: str, price: str, cost: str, account: str = ACCOUNT, primary: str = ""
+) -> PortfolioItem:
+    """A portfolio item in the shape paper TWS sent on 2026-12-31: Decimal figures, value = quantity x price x multiplier,
+    average cost with the multiplier included, unrealized P&L = value - quantity x cost, an empty primaryExchange."""
+    c = Contract(**{**details.contract.__dict__, "primaryExchange": primary})
+    qty, mult = Decimal(quantity), Decimal(c.multiplier or "1")
+    value = qty * Decimal(price) * mult
+    return PortfolioItem(c, qty, Decimal(price), value, Decimal(cost), value - qty * Decimal(cost), Decimal("0"), account)
+
+
+def _held_option(sec_type: str, sym: str, exch: str, tc: str, expiry: str, strike: float, right: str) -> ContractDetails:
+    wanted = Contract(secType=sec_type, symbol=sym, exchange=exch, tradingClass=tc, lastTradeDateOrContractMonth=expiry, strike=strike, right=right)
+    return option_details(wanted)[0]
+
+
+# A made-up book covering every kind of row: a long and a short future, long and short futures options (one in a
+# class whose contract month is not its expiry month), shares, and a short stock option. Deliberately out of order.
+PORTFOLIO: list[PortfolioItem] = [
+    _held(_held_option("FOP", "CL", "NYMEX", "LO", "20270217", 60.0, "C"), "1", "2.5", "2400"),
+    _held(by_con_id(400000005), "-1", "7210", "360750"),  # ESH7, short  # type: ignore[arg-type]
+    _held(by_con_id(345678901), "100", "350", "340", primary="NASDAQ"),  # AAPL shares  # type: ignore[arg-type]
+    _held(_held_option("FOP", "MES", "CME", "MS3E", "20270219", 7200.0, "P"), "1", "100", "1010"),
+    _held(_held_option("OPT", "AAPL", "SMART", "AAPL", "20270115", 350.0, "C"), "-2", "12.5", "1100"),
+    _held(_held_option("FOP", "MES", "CME", "MS4E", "20270122", 7400.0, "P"), "-1", "107.5", "524.5"),
+    _held(by_con_id(400000003), "2", "7205", "36010"),  # MESH7  # type: ignore[arg-type]
+]
+DAILY_PNL: dict[int, float] = {item.contract.conId: 10.0 * n for n, item in enumerate(PORTFOLIO, 1)}
 
 
 def _av(tag: str, value: str, currency: str = "USD", account: str = ACCOUNT) -> AccountValue:

@@ -634,3 +634,14 @@ async def test_option_chain_no_fan_out_below_the_floor(fake: FakeIB, monkeypatch
     assert fake.option_requests == []
     assert [c["strike"] for c in out["expirations"][0]["contracts"]] == ["345", "347.5", "350"]
     assert "TWS did not send every option contract for AAPL 20261211 within" in out["note"]
+
+
+def test_position_description_is_none_where_ibkr_was_never_compared() -> None:
+    # A stock, a stock option and a magnified root (ZC) were not in the book compared on 2026-12-31.
+    stock = fake_ib.by_con_id(345678901)
+    corn = fake_ib.by_con_id(fake_ib.ZCH7)
+    assert stock is not None and corn is not None
+    assert contracts.position_description(stock) is None
+    assert contracts.position_description(corn) is None
+    future = fake_ib.by_con_id(400000007)
+    assert future is not None and contracts.position_description(future) == "CL Feb'27 @NYMEX"

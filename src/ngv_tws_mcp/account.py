@@ -1,9 +1,14 @@
-"""Account summary and cash balances from TWS account values."""
+"""Account summary, cash balances and positions from TWS account values and portfolio items."""
 
 import asyncio
+import math
 import weakref
 from dataclasses import dataclass, field
 from typing import Any
+
+from ib_async import Contract, ContractDetails
+
+from ngv_tws_mcp import contracts, greeks
 
 # Summary tag -> output key. These rows carry the account id and its base currency.
 SUMMARY_TAGS: dict[str, str] = {
@@ -180,3 +185,235 @@ async def account_balances(ib: Any, account: str | None = None, default: str = "
         "balances": [{"currency": currency, **by_currency[currency]} for currency in order],
         "note": " ".join(notes),
     }
+
+
+# ---- Positions ----
+# Probed on paper TWS, 2026-12-31 (docs/tws-findings.md, "Account positions"). After the account-updates
+# download every portfolio item holds quantity, price, value, average cost and unrealized P&L. Average
+# cost includes the multiplier. Daily P&L is not there: it comes from one reqPnLSingle subscription per
+# position. An option's symbol is its root; its contract details name the underlying.
+
+# The hosted IBKR connector's get_account_positions fields, in its order (read 2026-12-31).
+IBKR_POSITION_FIELDS = (
+    "contract_id",
+    "contract_description",
+    "position",
+    "market_price",
+    "market_value",
+    "currency",
+    "average_price",
+    "unrealized_pnl",
+    "daily_pnl",
+    "asset_class",
+)
+OPTION_SEC_TYPES = ("FOP", "OPT")
+LINEAR_GREEKS: dict[str, Any] = {"iv": None, "delta": 1.0, "gamma": 0.0, "theta": 0.0, "vega": 0.0, "model_price": None, "greeks_source": None}
+NO_GREEKS: dict[str, Any] = {"iv": None, "delta": None, "gamma": None, "theta": None, "vega": None, "model_price": None, "greeks_source": None}
+GREEKS_NOT_WIRED = "Greeks not wired yet"
+POSITIONS_NOTE = (
+    "Price, value and unrealized P&L are TWS's own portfolio figures, which TWS refreshes about every three minutes. "
+    "Rows are ordered by expiry, then root; positions with no expiry come last. Contract ids are for chaining tool calls, not for display."
+)
+
+# One daily-P&L round per session at a time: ib_async hands a second request for the same position
+# the first one's subscription, which the first caller then cancels.
+_pnl_locks: weakref.WeakKeyDictionary[Any, asyncio.Lock] = weakref.WeakKeyDictionary()
+
+
+def _figure(value: Any) -> float | None:
+    """A TWS figure (Decimal, float or numeric string) as a float; None when TWS sent none or it is not finite."""
+    try:
+        number = float(value)
+    except (TypeError, ValueError, ArithmeticError):
+        return None
+    return number if math.isfinite(number) else None
+
+
+def _whole(number: float | None) -> float | int | None:
+    """A whole quantity as an int, as the hosted IBKR connector returns it; a fractional one stays a float."""
+    return int(number) if number is not None and number == int(number) else number
+
+
+def _multiplier(text: Any) -> float | None:
+    """A contract multiplier, which TWS sends as a string. A stock's is empty and counts as 1."""
+    if text in ("", None):
+        return 1.0
+    number = _figure(text)
+    return number if number is not None and number > 0 else None
+
+
+async def _daily_pnl(ib: Any, chosen: str, con_ids: list[int], seconds: float) -> dict[int, float | None]:
+    """Daily P&L per position: subscribe to each, take the first value, cancel every subscription.
+
+    A position TWS sends nothing for within the wait is None; this never raises for a late answer.
+    On paper (2026-12-31) six positions all answered within 1.1 s.
+    """
+    lock = _pnl_locks.setdefault(ib, asyncio.Lock())
+    async with lock:
+        subscribed: list[int] = []
+        entries: dict[int, Any] = {}
+        try:
+            for con_id in con_ids:
+                entries[con_id] = ib.reqPnLSingle(chosen, "", con_id)
+                subscribed.append(con_id)
+            loop = asyncio.get_running_loop()
+            deadline = loop.time() + seconds
+            pause = 0.0  # the first look is one turn of the loop away, then every 10 ms
+            while any(_figure(entry.dailyPnL) is None for entry in entries.values()) and loop.time() < deadline:
+                await asyncio.sleep(min(pause, max(deadline - loop.time(), 0)))
+                pause = 0.01
+            return {con_id: _figure(entry.dailyPnL) for con_id, entry in entries.items()}
+        finally:
+            for con_id in subscribed:
+                ib.cancelPnLSingle(chosen, "", con_id)
+
+
+async def _one_detail(ib: Any, contract: Contract) -> ContractDetails | None:
+    """The contract's details when TWS answers with exactly one row, else None."""
+    rows = await ib.reqContractDetailsAsync(contract)
+    return rows[0] if len(rows) == 1 and rows[0].contract is not None else None
+
+
+async def _position_details(ib: Any, items: list[Any]) -> tuple[dict[int, ContractDetails | None], dict[int, ContractDetails | None]]:
+    """Contract details per held contract, and per option underlying, each asked for once and all together.
+
+    A position's contract arrives complete (paper TWS 2026-12-31), so it is sent back as received.
+    An underlying is asked for by its conId alone.
+    """
+    own_rows = await asyncio.gather(*(_one_detail(ib, item.contract) for item in items))
+    own = {item.contract.conId: row for item, row in zip(items, own_rows, strict=True)}
+    under_ids = sorted({d.underConId for d in own.values() if d is not None and d.contract.secType in OPTION_SEC_TYPES and d.underConId})
+    under_rows = await asyncio.gather(*(_one_detail(ib, Contract(conId=con_id)) for con_id in under_ids))
+    return own, dict(zip(under_ids, under_rows, strict=True))
+
+
+async def _option_greeks(ib: Any, options: list[dict[str, Any]]) -> dict[int, dict[str, Any]]:  # noqa: ARG001 - the seam's inputs
+    """THE GREEKS SEAM. Per-contract Greeks for the option rows, keyed by contract_id.
+
+    Stage 2 wires this to the option-quote path: each entry holds iv, delta, gamma, theta, vega,
+    model_price, greeks_source and underlying_price, plus a `reason` when there are none. Until
+    then it returns nothing, so every option row carries null Greeks and says why. Nothing is made up.
+    """
+    return {}
+
+
+def risk_position(row: dict[str, Any]) -> greeks.Position:
+    """One output row as the position the risk maths takes. Rows group by root, currency and underlying multiplier."""
+    return greeks.Position(
+        label=row["local_symbol"] or row["symbol"],
+        underlying=row["symbol"] or None,
+        sec_type=row["asset_class"],
+        currency=row["currency"],
+        quantity=row["position"],
+        multiplier=row["multiplier"],
+        underlying_multiplier=row["underlying_multiplier"],
+        underlying_price=row["underlying_price"],
+        delta=row["delta"],
+        gamma=row["gamma"],
+        theta=row["theta"],
+        vega=row["vega"],
+        reason=row["greeks_reason"],
+    )
+
+
+def _row(item: Any, details: ContractDetails | None, under: ContractDetails | None, daily: float | None, pnl_wait: float) -> dict[str, Any]:
+    """One portfolio item as an output row: IBKR's ten fields first, then ours. Greeks are attached afterwards."""
+    c = item.contract
+    notes: list[str] = []
+    option = c.secType in OPTION_SEC_TYPES
+    multiplier = _multiplier(details.contract.multiplier if details is not None else c.multiplier)
+    cost = _figure(item.averageCost)
+    price = _figure(item.marketPrice)
+    description = contracts.position_description(details) if details is not None else None
+    if details is None:
+        notes.append("TWS sent no single contract-details row for this contract, so the description and the underlying are missing.")
+    elif description is None:
+        notes.append(f"No description: IBKR's text for a position of type {c.secType} has not been compared.")
+    if daily is None:
+        notes.append(f"TWS sent no daily P&L within {pnl_wait:g} s.")
+    if option:
+        underlying = (details.underSymbol or None) if details is not None else None
+        under_multiplier = _multiplier(under.contract.multiplier) if under is not None else None
+        if details is not None and under is None:
+            notes.append("TWS sent no contract details for the underlying, so its multiplier is missing.")
+    else:
+        underlying, under_multiplier = c.localSymbol or c.symbol, multiplier
+    expiry = c.lastTradeDateOrContractMonth[:8] or None
+    return {
+        "contract_id": c.conId,
+        "contract_description": description,
+        "position": _whole(_figure(item.position)),
+        "market_price": price,
+        "market_value": _figure(item.marketValue),
+        "currency": c.currency,
+        "average_price": cost / multiplier if cost is not None and multiplier else None,
+        "unrealized_pnl": _figure(item.unrealizedPNL),
+        "daily_pnl": daily,
+        "asset_class": c.secType,
+        "symbol": c.symbol,
+        "local_symbol": c.localSymbol or None,
+        "expiry": expiry,
+        "strike": c.strike if option else None,
+        "right": (c.right or None) if option else None,
+        "trading_class": c.tradingClass or None,
+        "multiplier": multiplier,
+        "underlying": underlying,
+        "underlying_multiplier": under_multiplier,
+        "account": item.account,
+        "average_cost": cost,
+        # A future or a stock is its own underlying, priced by the portfolio; an option's underlying price comes with its Greeks.
+        "underlying_price": None if option else price,
+        **(NO_GREEKS if option else LINEAR_GREEKS),
+        "greeks_reason": None,
+        "note": " ".join(notes) or None,
+    }
+
+
+def _attach_greeks(row: dict[str, Any], found: dict[str, Any] | None) -> None:
+    """Put per-contract Greeks on an option row, then the whole position's figures from greeks.position_greeks on any row."""
+    if row["asset_class"] in OPTION_SEC_TYPES:
+        found = found or {"reason": GREEKS_NOT_WIRED}
+        for key in (*NO_GREEKS, "underlying_price"):
+            row[key] = found.get(key)
+        row["greeks_reason"] = found.get("reason")
+    whole = greeks.position_greeks(risk_position(row))
+    row["position_delta"], row["position_gamma"] = whole.delta, whole.gamma
+    row["dollar_delta"], row["dollar_theta"], row["dollar_vega"] = whole.dollar_delta, whole.dollar_theta, whole.dollar_vega
+    row["greeks_reason"] = whole.reason
+    note = row.pop("note")
+    row["note"] = note  # last, after the Greeks
+
+
+def _position_order(row: dict[str, Any]) -> tuple[bool, str, str, str, float, str]:
+    """Nearest expiry first, then root, right and strike; positions with no expiry (stocks) last, by symbol."""
+    return (row["expiry"] is None, row["expiry"] or "", row["symbol"], row["right"] or "", row["strike"] or 0.0, row["local_symbol"] or "")
+
+
+async def account_positions(ib: Any, symbol: str | None = None, account: str | None = None, default: str = "", pnl_wait: float = 4.0) -> dict[str, Any]:
+    """Every open position of one account: IBKR's fields, then the contract, its underlying and Greeks.
+
+    symbol keeps one root: its futures or shares and every option on them. Price, value, cost and
+    unrealized P&L are the portfolio items of the shared account-updates subscription; nothing here
+    re-prices them.
+    """
+    chosen = pick_account(ib, account, default)
+    await _stream_account(ib, chosen)
+    held = [item for item in ib.portfolio(chosen) if _figure(item.position)]
+    root = contracts.normalize_symbol(symbol) if symbol and symbol.strip() else None
+    items = [item for item in held if root is None or item.contract.symbol.upper() == root]
+    ids = [item.contract.conId for item in items]
+    (own, unders), daily = await asyncio.gather(_position_details(ib, items), _daily_pnl(ib, chosen, ids, pnl_wait))
+    rows: list[dict[str, Any]] = []
+    for item in items:
+        details = own[item.contract.conId]
+        under = unders.get(details.underConId) if details is not None else None
+        rows.append(_row(item, details, under, daily[item.contract.conId], pnl_wait))
+    found = await _option_greeks(ib, [row for row in rows if row["asset_class"] in OPTION_SEC_TYPES])
+    for row in rows:
+        _attach_greeks(row, found.get(row["contract_id"]))
+    rows.sort(key=_position_order)
+    notes = [POSITIONS_NOTE]
+    if root is not None and not rows:
+        roots = sorted({item.contract.symbol for item in held})
+        notes.append(f"No position with root {root}. Roots held: {', '.join(roots) or 'none'}.")
+    return {"account": chosen, "count": len(rows), "positions": rows, "note": " ".join(notes)}

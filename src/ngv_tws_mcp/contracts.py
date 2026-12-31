@@ -304,6 +304,33 @@ def option_description(d: ContractDetails) -> str | None:
     return None
 
 
+_POSITION_RIGHTS = {"C": "CALL", "P": "PUT"}
+
+
+def position_description(d: ContractDetails) -> str | None:
+    """A held contract's description as the hosted IBKR connector's get_account_positions writes it; None where unverified.
+
+    Its text differs from the option-chain descriptions. Compared on paper, 2026-12-31 (see docs/tws-findings.md):
+    - FUT: "MES Mar'27 @CME", the contract month (2 of 2).
+    - FOP: "MES FOP Feb19'27 7200 PUT (MS3E) @CME", the last trade date (3 of 3). Where the option's contract
+      month is not its expiry month the date is that month with day 01 (CL's LO: "CL FOP Mar01'27 ...", seen once).
+    A stock, a stock option and a magnified root were never compared, so they return None.
+    """
+    c = d.contract
+    if c is None or (d.priceMagnifier or 1) != 1:
+        return None
+    last, cm = c.lastTradeDateOrContractMonth, d.contractMonth
+    if not (len(cm) == 6 and cm.isdigit() and 1 <= int(cm[4:6]) <= 12):  # noqa: PLR2004 - YYYYMM
+        return None
+    month = f"{_MONTHS[int(cm[4:6]) - 1]}"
+    if c.secType == "FUT":
+        return f"{c.symbol} {month}'{cm[2:4]} @{c.exchange}"
+    if c.secType == "FOP" and c.right in _POSITION_RIGHTS and len(last) >= 8 and last[:8].isdigit():  # noqa: PLR2004 - YYYYMMDD
+        when = f"{_MONTHS[int(last[4:6]) - 1]}{last[6:8]}'{last[2:4]}" if cm == last[:6] else f"{month}01'{cm[2:4]}"
+        return f"{c.symbol} FOP {when} {strike_text(c.strike)} {_POSITION_RIGHTS[c.right]} ({c.tradingClass}) @{c.exchange}"
+    return None
+
+
 def is_regular(sec_type: str, trading_class: str, expiry: str, listed: list[str]) -> bool:
     """IBKR's `regular` (standard monthly) flag, derived: no TWS field carries it.
 

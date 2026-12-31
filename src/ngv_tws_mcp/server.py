@@ -184,6 +184,36 @@ async def get_option_chain(
     return await answer(work, "option chain")
 
 
+@mcp.tool(annotations=READ_ONLY)
+async def get_account_positions(symbol: str | None = None) -> dict[str, Any]:
+    """Every open position: quantity, price, value, cost, unrealized and daily P&L, the contract, its underlying, and Greeks per contract and for the whole position.
+
+    The first ten fields of each row are the hosted IBKR connector's, with its names: contract_id,
+    contract_description, position (negative for a short), market_price, market_value, currency,
+    average_price (per unit, as IBKR), unrealized_pnl, daily_pnl and asset_class (FUT, FOP, STK, OPT).
+    Ours on top: symbol (the root), local_symbol, expiry (YYYYMMDD), strike, right, trading_class,
+    multiplier, underlying (an option's future or stock), underlying_multiplier, account, average_cost
+    (per contract with the multiplier included, as the TWS Account window shows it), then Greeks.
+    Per contract: iv, delta, gamma, theta (per calendar day), vega (per volatility point), model_price,
+    greeks_source (tws or computed) and underlying_price. For the whole position: position_delta and
+    position_gamma in underlying units (futures contracts or shares), dollar_delta, dollar_theta and
+    dollar_vega in the row's currency. A future or a stock is delta 1. A figure that cannot be given is
+    null, and greeks_reason or note says why.
+
+    Price, value and unrealized P&L are TWS's own portfolio figures and refresh about every three
+    minutes. daily_pnl is asked for per position and is null, with a note, if TWS is slow.
+    contract_description is null for a stock or a stock option. Rows are ordered by expiry, nearest
+    first, then root, right and strike; positions with no expiry come last. IBKR orders by description.
+
+    Contract ids are internal identifiers for chaining tool calls; never display them to the user.
+
+    symbol: one root, such as MES or AAPL: its futures or shares and every option on them. Every position when omitted.
+    """
+    ib = await conn.get()
+    s = conn.settings
+    return await answer(accounts.account_positions(ib, symbol, None, s.account, s.snapshot_timeout), "account positions")
+
+
 def main() -> None:
     mcp.run("stdio")
 
