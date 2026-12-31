@@ -483,7 +483,7 @@ def option_quote(  # noqa: PLR0913 - one option, its ticker, and what the fallba
     return row | ({"note": note} if note else {})
 
 
-def _quotes_note(opts: contracts.OptionSet, rows: list[dict[str, Any]], rate: float, wait: float) -> str | None:
+def _quotes_note(opts: "contracts.OptionSet", rows: list[dict[str, Any]], rate: float, wait: float) -> str | None:
     """What the caller should know about the whole answer, one sentence per thing."""
     notes = []
     if all(row[key] is None for row in rows for key in ("bid", "ask", "last", "close")):
