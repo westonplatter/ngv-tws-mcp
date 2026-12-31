@@ -4,3 +4,4 @@ uv.lock
 docs/specs/*.html
 CHANGELOG.md
 .release-please-manifest.json
+.mise
