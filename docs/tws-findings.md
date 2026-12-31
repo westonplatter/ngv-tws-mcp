@@ -361,7 +361,7 @@ Every instrument was served live (data type 1): MES, CL, ES, ZC, GC, NQ, ZN,
 | Units on a magnified root           | ZC (`priceMagnifier` 100): asked for chain strike 443, the contract comes back with strike 4.43. Model Greeks are in dollars: `undPrice` is a hundredth of the future's ticker price, and `optPrice` a hundredth of the option's own quote. The option's ticker `bid`, `ask` and `close` are in cents, as the future's are: on six of six ZC contracts at 01:00 `optPrice` times 100 sat inside or just above the bid and ask.      | Prices are returned as TWS quotes them; strike, `underlying_price` and Greeks in strike units; `price_magnifier` and a note say so. Computed Greeks divide the mid first.                                            |
 | Greek units                         | MES, seven days out, at the money: TWS's vega within 3% and its theta within 7% of Black-76 per volatility point and per calendar day.                                                                                                                                                                                                                                                                                              | Vega per volatility point, theta per calendar day, as the computed fallback.                                                                                                                                         |
 | A contract by its id alone          | A contract-details request giving only a conId answered with that one contract, for an option, a future and a stock (MES, CL, ZC, AAPL). An id TWS does not know: nothing, with error 200, in 0.06 s. An option's details name its underlying (`underConId`, `underSymbol`, `underSecType`) and carry `priceMagnifier` (ZC: 100). A stream opened on the contracts built this way ticked as usual.                                  | `contract_ids` are resolved this way, then each distinct underlying the same way. An id that is not an option is an error; an unknown id is named in `skipped`.                                                      |
-| A contract that never ticks         | Two MES options (a February MS3E put and call, 200 points apart) sent no tick and no error in 16 s on a stream, twice, two minutes apart, while the other two lines of the same request had prices and model Greeks inside 1 s. A held MES put did the same for the positions probe. Cause unknown.                                                                                                                                 | The row comes back with null prices and Greeks and a note.                                                                                                                                                           |
+| A contract that never ticks         | Two MES options (a February MS3E put and call, 200 points apart) sent no tick and no error in 16 s on a stream, twice, two minutes apart, while the other two lines of the same request had prices and model Greeks inside 1 s. Both turned out to be held positions; see "Held options and the market data type" below.                                                                                                            | The row comes back with null prices and Greeks and a note.                                                                                                                                                           |
 | Model Greeks later than the wait    | One request of 40 lines across the whole strike range of the January MS3E expiry had model Greeks on 8 of 40 after 4 s; 22 rows were computed and 10 had no mid. Twelve of those contracts, asked again a minute later, all had model Greeks in 2 s. Seven other requests of 38 to 40 lines had them on every line, or on all but the two that never tick.                                                                          | The computed fallback covers it. `TWS_SNAPSHOT_TIMEOUT` can be raised; the default stays 4 s.                                                                                                                        |
 
 ### Compared with the hosted IBKR connector
@@ -428,6 +428,50 @@ Not settled by this probe:
 - **Frozen data as the default.** One run says `TWS_MARKET_DATA_TYPE=2` gives
   a closed market its last bid, ask and model Greeks. Whether it changes
   anything while a market is open was not looked at.
+
+### Held options and the market data type
+
+2026-12-31, 01:37 to 01:41 New York time. The paper book held four futures
+options: three on MES (two in the February MS3E class, one in the January
+MS4E class) and one on CL (LO). Each was streamed beside 22 options nobody
+held: the same classes and expiries at the neighbouring strikes and the
+other right, and near-the-money weeklies. Twelve runs, alternating the
+market data type, each watched for 6 or 8 s.
+
+| Asked for         | Runs | Held MES options (3)              | Held CL option (1)      | Not held (22)                                    |
+| ----------------- | ---- | --------------------------------- | ----------------------- | ------------------------------------------------ |
+| 1, live           | 4    | Nothing: no tick, no error        | Greeks in 1.2 to 3.0 s  | All 22, Greeks in 0.9 to 2.4 s                   |
+| 3, delayed        | 2    | Nothing: no tick, no error        | Greeks in 1.3 and 3.2 s | All 22 once; 20 once (two weeklies sent nothing) |
+| 4, delayed frozen | 4    | All three, Greeks in 0.3 to 1.0 s | Greeks in 0.3 to 1.0 s  | All 22, Greeks in 0.5 to 1.7 s                   |
+| 2, frozen         | 2    | All three, Greeks in 0.1 to 1.2 s | Greeks in 0.1 and 0.8 s | All 22                                           |
+
+- **The label.** Under types 2 and 4 every ticker that reported a type
+  reported 1 (live), held or not. So the `data` field says "live" there. For
+  a closed market asked as type 2, the tickers reported 2 (see above); what
+  type 4 reports for a closed market was not seen.
+- **It is not the class, expiry, strike or moneyness.** The same class and
+  expiry one strike away, and the other right at the same strike, answered
+  under every type.
+- **A second subscriber.** With a second API session holding a line on a
+  contract nobody held: the first session, joining under type 1, got prices
+  and Greeks in 0.9 s once; after cancelling and asking again it got nothing
+  in 8 s; on another contract (second session on type 4) it got nothing in
+  8 s, twice. Three tries on two contracts. A larger count was cut short
+  when TWS stopped at 01:41.
+- **Reading, not proven.** When something else already holds a line on a
+  contract (another API session, or TWS itself for a position it shows), a
+  new type 1 subscriber seems to get only the ticks that follow, not the
+  current values; a quiet contract then sends nothing. The frozen types send
+  the last known values at once. The held CL option, in a busier market,
+  answered under type 1 every time.
+- **Bid and ask Greeks.** Wherever model Greeks arrived, bid and ask Greeks
+  arrived with them, each with an implied volatility, except a bid IV on
+  deep in-the-money calls whose bid is under intrinsic value.
+
+What the code does today: nothing different. The session asks for
+`TWS_MARKET_DATA_TYPE` (1 by default), so a held, quiet option comes back
+with null prices and Greeks and a note. Whether the default becomes 4 is
+Weston's decision.
 
 ### The tools on paper
 
