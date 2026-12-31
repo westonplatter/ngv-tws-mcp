@@ -163,7 +163,8 @@ checked on paper until one is added.
 | `get_option_quotes` holds streaming lines (40 options and their underlyings)    | For 4 s at most. Needs Weston's agreement; server spec amended in the same PR. Limit not provoked     |
 | `option_midpoint_iv`, a field of the IBKR connector's snapshot                  | Left out: TWS has no such tick. Needs Weston's agreement                                              |
 | Paper TWS market data goes silent while a live session is open elsewhere        | Seen 2026-12-31: no ticks, no error. Log out of that session; [tws-findings.md](tws-findings.md)      |
-| `get_option_quotes`: a few contracts never tick; Greeks can take over 4 s       | Seen 2026-12-31 on MES; rows come back null or computed; [tws-findings.md](tws-findings.md)           |
+| Held, quiet options send nothing under data type 1; types 2 and 4 answer        | Seen 2026-12-31 on held MES options. Default stays 1 for now; [tws-findings.md](tws-findings.md)      |
+| `get_option_quotes`: model Greeks can take longer than the 4 s wait             | Seen once on 40 wide-range MES lines; those rows are computed; [tws-findings.md](tws-findings.md)     |
 | Frozen data (`TWS_MARKET_DATA_TYPE=2`) for a closed market                      | One run gave closed AAPL options a bid, ask and model Greeks. Default stays 1; Weston's call          |
 | Snapshot behaviour when a market is fully closed                                | Seen 2026-12-19: futures close in 12 to 14 s or never; see [tws-findings.md](tws-findings.md)         |
 | `get_option_chain` in the regular session                                       | Futures windows, ids and descriptions seen 2026-12-31. Owed: AAPL, and today's expiry in the list     |

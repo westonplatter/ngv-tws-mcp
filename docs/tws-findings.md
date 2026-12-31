@@ -443,7 +443,7 @@ market data type, each watched for 6 or 8 s.
 | 1, live           | 4    | Nothing: no tick, no error        | Greeks in 1.2 to 3.0 s  | All 22, Greeks in 0.9 to 2.4 s                   |
 | 3, delayed        | 2    | Nothing: no tick, no error        | Greeks in 1.3 and 3.2 s | All 22 once; 20 once (two weeklies sent nothing) |
 | 4, delayed frozen | 4    | All three, Greeks in 0.3 to 1.0 s | Greeks in 0.3 to 1.0 s  | All 22, Greeks in 0.5 to 1.7 s                   |
-| 2, frozen         | 2    | All three, Greeks in 0.1 to 1.2 s | Greeks in 0.1 and 0.8 s | All 22                                           |
+| 2, frozen         | 2    | All three, Greeks in 0.1 to 1.2 s | Greeks in 0.1 and 0.8 s | The four read all answered; 18 not read          |
 
 - **The label.** Under types 2 and 4 every ticker that reported a type
   reported 1 (live), held or not. So the `data` field says "live" there. For
