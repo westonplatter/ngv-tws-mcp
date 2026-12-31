@@ -136,6 +136,9 @@ shape: symbols, exchanges, sec types, realistic prices/quantities.
   `U`-prefixed accounts, hex exec IDs): `uv run python scripts/ibkr_sensitive_data_check.py`.
   Run it with `--help` for its flags. It also runs as a git pre-commit hook
   (`.githooks/pre-commit`); opt in once per clone with `task hooks`.
+  GitHub release-asset URLs (`api.github.com/repos/<owner>/<repo>/releases/assets/<id>`),
+  which `mise.lock` records for each tool, are the one exemption: the asset id is not
+  flagged, and any other id on the same line still is.
 
 ## Account References in Committed Content
 

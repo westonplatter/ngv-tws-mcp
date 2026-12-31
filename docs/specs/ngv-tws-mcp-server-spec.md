@@ -60,7 +60,7 @@ TWS quotes Greeks per unit of the underlying: theta per calendar day, vega per 1
 ```
 
 - Futures count as delta 1 per contract. Stocks count as delta 1 per share, so 3 AAPL calls at 0.40 delta show as 120 share-equivalents.
-- `get_portfolio_risk` groups by the underlying root, so MES futures, MES quarterly options and MES weeklies all add up under MES. ES and MES stay separate, with an MES-equivalent column (1 ES = 10 MES) where the two are related.
+- `get_portfolio_risk` groups by the underlying root, so MES futures, MES quarterly options and MES weeklies all add up under MES. ES and MES stay separate rows, compared and netted by dollar delta. Each row carries the TWS multiplier for anyone who wants contract equivalents; positions on one name whose underlying multipliers differ (a stock and a future that share a ticker) are separate rows, so a row never mixes units; the server keeps no table of related instruments.
 - Dollar delta lets mixed books be compared: 2 short NQ puts and 100 AAPL shares land on the same scale.
 
 ## Safety

@@ -123,7 +123,7 @@ In the brief's build order.
 | Futures table (31 roots, 6 aliases)         | Done, verified on paper                                                                                                                              |
 | Request timeout and readable tool errors    | Done                                                                                                                                                 |
 | Fake TWS                                    | Contracts, tickers, account summary, account updates (one stream at a time, row by row), option chains, hanging requests; no positions yet           |
-| `greeks.py` (Black-76, Black-Scholes, risk) | Pricing half and implied-vol solve done ([#23](https://github.com/westonplatter/ngv-tws-mcp/pull/23)); `position_greeks` and `book_risk` not started |
+| `greeks.py` (Black-76, Black-Scholes, risk) | Done: [#23](https://github.com/westonplatter/ngv-tws-mcp/pull/23) (pricing), then [#28](https://github.com/westonplatter/ngv-tws-mcp/pull/28) (book) |
 | README setup and smoke-test output          | Not started                                                                                                                                          |
 
 ## Smoke test on paper TWS
@@ -168,6 +168,7 @@ and four futures options, and still no stock or stock option.
 | `get_account_balances` with a second currency, and with several accounts        | Unchecked; several accounts fail safe in the fake, not on TWS; see [tws-findings.md](tws-findings.md) |
 | `settled_cash` matches IBKR's connector on one comparison only                  | Recheck with a trade settling on paper, on a weekday                                                  |
 | Computed Greeks: early exercise, dividends, TWS's own rate                      | Unverified; yield defaults to 0; TWS comparison waits for `get_option_quotes`                         |
+| `book_risk` on paper: stock rows, a second currency, real multipliers           | Unverified; tested on made-up figures. Waits for `get_portfolio_risk`                                 |
 | `get_price_history` not compared with the connector                             | Its market data refused every call on 2026-12-19; compare bar field names and values when it answers  |
 | `get_price_history` pacing limits and delayed-history lag                       | Unseen; the lag needs an open market. See [tws-findings.md](tws-findings.md)                          |
 | `get_account_positions` Greeks for the whole book                               | Needs Weston's decision: 4 of 4 only under market data type 4; 1 of 4 under the default type 1        |
