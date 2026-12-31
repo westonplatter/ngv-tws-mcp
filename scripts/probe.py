@@ -12,6 +12,7 @@ anonymize it before it goes into a file in this repository.
     uv run python scripts/probe.py raw options [SYMBOL ...]
     uv run python scripts/probe.py raw chain [SYMBOL ...]
     uv run python scripts/probe.py raw ids [SYMBOL ...]
+    uv run python scripts/probe.py raw positions [WATCH_SECONDS]
 
 `raw` shows what TWS itself returns before a tool is written. It prints no conIds
 and replaces account ids, so its output can be pasted to whoever is writing the tool.
@@ -20,11 +21,13 @@ and replaces account ids, so its output can be pasted to whoever is writing the 
 import asyncio
 import json
 import logging
+import math
 import os
 import re
 import socket
 import sys
 import time
+from collections import Counter
 from datetime import UTC, date, datetime, timedelta
 from typing import Any
 
@@ -41,6 +44,7 @@ from ib_async import __version__ as ib_async_version  # noqa: E402
 from mcp import Client  # noqa: E402
 
 from ngv_tws_mcp import contracts, marketdata, server  # noqa: E402
+from ngv_tws_mcp.account import _stream_account, pick_account  # noqa: E402
 
 ACCOUNT_WAIT = 8.0
 READ_ONLY_ERROR = 321
@@ -578,6 +582,281 @@ async def raw_ids(ib: Any, errors: list[tuple[int, str]], symbols: list[str]) ->
         show()
 
 
+PORTFOLIO_FIELDS = ("position", "marketPrice", "marketValue", "averageCost", "unrealizedPNL", "realizedPNL")
+POSITION_CONTRACT_FIELDS = (
+    "conId",
+    "symbol",
+    "secType",
+    "lastTradeDateOrContractMonth",
+    "strike",
+    "right",
+    "multiplier",
+    "exchange",
+    "primaryExchange",
+    "currency",
+    "localSymbol",
+    "tradingClass",
+)
+OPTION_TYPES = ("OPT", "FOP")
+SNAPSHOT_WAIT = 13.0  # a TWS snapshot ends itself after about 11 s
+QUOTE_FIELDS = ("bid", "ask", "last", "close")
+WATCH_SECONDS = 15.0
+BOOK_STREAM_WAIT = 30.0
+PNL_WAIT = 6.0
+
+
+def shape(value: Any) -> str:
+    """A value's type and whether it is filled, empty or zero. Never the value."""
+    kind = type(value).__name__
+    if value is None or value == "":
+        return f"{kind} empty"
+    if value != value:  # noqa: PLR0124 - NaN is the only value unequal to itself
+        return f"{kind} NaN"
+    if not isinstance(value, str | bool) and value == 0:
+        return f"{kind} zero"
+    return f"{kind} filled"
+
+
+def shapes(obj: Any, names: tuple[str, ...]) -> str:
+    return ", ".join(f"{name} {shape(getattr(obj, name, None))}" for name in names)
+
+
+def near(a: float, b: float) -> bool:
+    """Equal allowing for rounding to cents."""
+    return math.isclose(a, b, rel_tol=1e-4, abs_tol=0.02)
+
+
+def unit_text(item: Any) -> str:
+    """How quantity, price, value, cost and P&L relate, as true or false. No figure is printed."""
+    figures = [marketdata.price(getattr(item, name)) for name in PORTFOLIO_FIELDS[:5]]
+    if any(f is None or f == 0 for f in figures):
+        return "units: not computable, a figure is empty or zero"
+    qty, price, value, cost, pnl = (f for f in figures if f is not None)
+    mult = float(item.contract.multiplier or 1)
+    checks = {
+        "marketValue = position x marketPrice x multiplier": near(value, qty * price * mult),
+        "marketValue = position x marketPrice": near(value, qty * price),
+        "unrealizedPNL = marketValue - position x averageCost": near(pnl, value - qty * cost),
+        "unrealizedPNL = marketValue - position x averageCost x multiplier": near(pnl, value - qty * cost * mult),
+        "averageCost / (marketPrice x multiplier) within 0.5 to 2": 0.5 <= cost / (price * mult) <= 2,  # noqa: PLR2004
+        "averageCost / marketPrice within 0.5 to 2": 0.5 <= cost / price <= 2,  # noqa: PLR2004
+    }
+    return "units: " + "; ".join(f"{name}: {answer}" for name, answer in checks.items())
+
+
+def quote_shape(ticker: Any) -> str:
+    """Which quote fields a ticker holds and how it was served. No prices."""
+    held = [name for name in QUOTE_FIELDS if marketdata.clean(getattr(ticker, name, None)) is not None]
+    return f"data {marketdata.data_mode(ticker, server.conn.settings.market_data_type)}, holds {held}, modelGreeks {ticker.modelGreeks is not None}"
+
+
+async def position_details(ib: Any, errors: list[tuple[int, str]], contract: Contract) -> Contract | None:
+    """Contract details for a position's contract exactly as TWS sent it, then for an option's underlying. Returns the detailed contract."""
+    rows, secs, late = await timed(ib.reqContractDetailsAsync(contract), RAW_WAIT)
+    show(f"    contract details for the contract as received: {'no reply' if late else len(rows or [])} row(s) in {secs:.2f}s")
+    flush_errors(errors)
+    if not rows or len(rows) != 1 or rows[0].contract is None:
+        return None
+    d = rows[0]
+    full: Contract = d.contract
+    show(
+        f"      exchange {shape(full.exchange)}, multiplier equals the position's: {full.multiplier == contract.multiplier}, "
+        f"priceMagnifier is 1: {d.priceMagnifier == 1}, underConId {shape(d.underConId)}, underSecType {d.underSecType!r}, "
+        f"underSymbol equals symbol: {d.underSymbol == full.symbol}, lastTradeTime {shape(d.lastTradeTime)}, timeZoneId {shape(d.timeZoneId)}, "
+        f"last trade date is today or later: {full.lastTradeDateOrContractMonth[:8] >= date.today().strftime('%Y%m%d') if full.lastTradeDateOrContractMonth else None}"
+    )
+    if full.secType in OPTION_TYPES and d.underConId:
+        under, secs, late = await timed(ib.reqContractDetailsAsync(Contract(conId=d.underConId)), RAW_WAIT)
+        show(f"      underlying by underConId alone: {'no reply' if late else len(under or [])} row(s) in {secs:.2f}s (one more request)")
+        for u in under or []:
+            ratio = float(full.multiplier) / float(u.contract.multiplier) if full.multiplier and u.contract.multiplier else None
+            show(
+                f"        underlying secType {u.contract.secType}, multiplier {shape(u.contract.multiplier)}, exchange {shape(u.contract.exchange)}, "
+                f"option multiplier / underlying multiplier = {ratio}, underlying symbol equals the option's: {u.contract.symbol == full.symbol}, "
+                f"underSymbol is the underlying's local symbol: {d.underSymbol == u.contract.localSymbol}, "
+                f"same trading class as the option: {u.contract.tradingClass == full.tradingClass}"
+            )
+            tickers, secs, late = await timed(ib.reqTickersAsync(u.contract), SNAPSHOT_WAIT)
+            show(f"        underlying snapshot: {'no reply' if late or not tickers else quote_shape(tickers[0])} in {secs:.2f}s")
+        flush_errors(errors)
+    return full
+
+
+async def position_snapshot(ib: Any, errors: list[tuple[int, str]], item: Any, full: Contract | None) -> None:
+    """Our own snapshot against the portfolio's market price, as a percentage difference per quote field."""
+    for label, contract in (("as received", item.contract), ("from contract details", full)):
+        if contract is None:
+            continue
+        tickers, secs, late = await timed(ib.reqTickersAsync(contract), SNAPSHOT_WAIT)
+        if late or not tickers:
+            show(f"    snapshot, contract {label}: no reply in {secs:.1f}s")
+            flush_errors(errors)
+            continue
+        quote = marketdata.ticker_to_dict(tickers[0], server.conn.settings.market_data_type)
+        ours = marketdata.price(item.marketPrice)
+        gaps = [
+            f"{key} {abs(ours - quote[key]) / abs(quote[key]) * 100:.3f}%" if ours is not None and quote[key] else f"{key} none"
+            for key in ("bid", "ask", "mid", "last", "close")
+        ]
+        show(f"    snapshot, contract {label}: answered in {secs:.2f}s, {quote_shape(tickers[0])}; portfolio marketPrice differs from {', '.join(gaps)}")
+        flush_errors(errors)
+
+
+async def book_greeks(ib: Any, errors: list[tuple[int, str]], options: list[Contract]) -> None:
+    """Model Greeks for every option in the book: one snapshot of them all, then a short stream. Counts and timings only."""
+    if not options:
+        show("option Greeks: the book holds no option, so nothing to time")
+        return
+    tickers, secs, late = await timed(ib.reqTickersAsync(*options), RAW_WAIT)
+    got = [t for t in tickers or [] if t.modelGreeks is not None]
+    quoted = [t for t in tickers or [] if marketdata.clean(t.bid) is not None and marketdata.clean(t.ask) is not None]
+    show(
+        f"option Greeks, one snapshot of {len(options)} option(s): {'no reply' if late else 'answered'} in {secs:.2f}s, "
+        f"modelGreeks on {len(got)}, bid and ask on {len(quoted)}, data {sorted({marketdata.data_mode(t, 1) for t in tickers or []})}"
+    )
+    flush_errors(errors)
+    streams = [ib.reqMktData(c, "", False, False) for c in options]
+    arrived: dict[int, float] = {}
+    quoted_at: dict[int, float] = {}
+    start = time.perf_counter()
+    try:
+        while len(arrived) < len(streams) and time.perf_counter() - start < BOOK_STREAM_WAIT:
+            await asyncio.sleep(0.25)
+            for i, t in enumerate(streams):
+                if i not in arrived and t.modelGreeks is not None:
+                    arrived[i] = time.perf_counter() - start
+                if i not in quoted_at and any(marketdata.clean(getattr(t, name)) is not None for name in QUOTE_FIELDS):
+                    quoted_at[i] = time.perf_counter() - start
+    finally:
+        for c in options:
+            ib.cancelMktData(c)
+    show(
+        f"option Greeks, stream: modelGreeks on {len(arrived)} of {len(streams)} within {BOOK_STREAM_WAIT:g}s, after {sorted(round(s, 1) for s in arrived.values())}s; "
+        f"a first quote field on {len(quoted_at)}, after {sorted(round(s, 1) for s in quoted_at.values())}s"
+    )
+    for held, count in Counter(quote_shape(t) for t in streams).items():
+        show(f"    {count} stream(s): {held}")
+    flush_errors(errors)
+
+
+async def position_pnl(ib: Any, errors: list[tuple[int, str]], chosen: str, items: list[Any]) -> None:
+    """Daily P&L per position. The hosted connector returns it; portfolio items do not carry it, so this is a per-position subscription."""
+    start = time.perf_counter()
+    subs = [ib.reqPnLSingle(chosen, "", item.contract.conId) for item in items]
+    filled: dict[int, float] = {}
+    try:
+        while len(filled) < len(subs) and time.perf_counter() - start < PNL_WAIT:
+            await asyncio.sleep(0.1)
+            for i, sub in enumerate(subs):
+                if i not in filled and marketdata.price(sub.dailyPnL) is not None:
+                    filled[i] = time.perf_counter() - start
+    finally:
+        for item in items:
+            ib.cancelPnLSingle(chosen, "", item.contract.conId)
+    show(
+        f"daily P&L (reqPnLSingle, one subscription per position, cancelled after): dailyPnL on {len(filled)} of {len(subs)} within {PNL_WAIT:g}s, after {sorted(round(t, 2) for t in filled.values())}s"
+    )
+    for n, (item, sub) in enumerate(zip(items, subs, strict=True), 1):
+        same = {
+            "position": sub.position == item.position,
+            "value = marketValue": _both_near(sub.value, item.marketValue),
+            "unrealizedPnL = unrealizedPNL": _both_near(sub.unrealizedPnL, item.unrealizedPNL),
+            "dailyPnL = unrealizedPnL": _both_near(sub.dailyPnL, sub.unrealizedPnL),
+        }
+        show(
+            f"  item {n} ({item.contract.secType}): {shapes(sub, ('dailyPnL', 'unrealizedPnL', 'realizedPnL', 'position', 'value'))}; equal to the portfolio item: {same}"
+        )
+    flush_errors(errors)
+
+
+def _both_near(a: Any, b: Any) -> bool | None:
+    """Whether two figures agree to within 0.5 %, or None when either is missing. They are read at different moments."""
+    x, y = marketdata.price(a), marketdata.price(b)
+    return None if x is None or y is None else math.isclose(x, y, rel_tol=0.005, abs_tol=0.5)
+
+
+def empty_rows(rows: list[Any]) -> int:
+    """Rows TWS sent with a zero or missing quantity. ib_async drops these from its cache, so they are counted from the messages."""
+    return sum(1 for row in rows if not row.position)
+
+
+async def raw_positions(ib: Any, errors: list[tuple[int, str]], args: list[str]) -> None:  # noqa: PLR0915 - one probe, eight questions
+    """Issue 17: what the portfolio items and the positions request hold. Shapes, counts, timings and true/false only.
+
+    No conId, account id, symbol, quantity, cost, value or P&L is printed. The account-updates
+    subscription is the one account._stream_account shares; no second request is sent.
+    """
+    watch = float(args[0]) if args and args[0].replace(".", "", 1).isdigit() else WATCH_SECONDS
+    chosen = pick_account(ib, None, server.conn.settings.account)
+    began = time.perf_counter()
+    pushed: list[tuple[float, Any]] = []
+    value_messages: list[float] = []
+    position_messages: list[Any] = []
+    ib.updatePortfolioEvent += lambda item: pushed.append((time.perf_counter() - began, item))
+    ib.accountValueEvent += lambda _value: value_messages.append(time.perf_counter() - began)
+    ib.positionEvent += position_messages.append
+
+    show(f"portfolio before any request: {len(ib.portfolio())} item(s) (the connection fetches nothing at startup)")
+    _, secs, late = await timed(_stream_account(ib, chosen), RAW_WAIT)
+    items = ib.portfolio(chosen)
+    show(
+        f"account updates through account._stream_account: {'no reply' if late else 'download ended'} in {secs:.2f}s; "
+        f"{len(pushed)} portfolio message(s), {empty_rows([i for _, i in pushed])} with a zero or missing quantity; "
+        f"ib_async keeps {len(items)} item(s); {len(value_messages)} account value message(s)"
+    )
+    show(f"  sec types {dict(Counter(i.contract.secType for i in items))}; every item carries the streamed account: {all(i.account == chosen for i in items)}")
+    show(f"  ib.portfolio() with no account returns the same rows: {len(ib.portfolio()) == len(items)}")
+    flush_errors(errors)
+
+    detailed: dict[int, Contract | None] = {}
+    for n, item in enumerate(items, 1):
+        c = item.contract
+        show(f"  item {n} ({c.secType}): {shapes(item, PORTFOLIO_FIELDS)}")
+        show(f"    contract: {shapes(c, POSITION_CONTRACT_FIELDS)}")
+        show(f"    {unit_text(item)}")
+        detailed[c.conId] = await position_details(ib, errors, c)
+        await position_snapshot(ib, errors, item, detailed[c.conId])
+
+    await position_pnl(ib, errors, chosen, items)
+
+    for attempt in ("first", "repeat"):
+        position_messages.clear()
+        rows, secs, late = await timed(ib.reqPositionsAsync(), RAW_WAIT)
+        rows = [r for r in rows or [] if r.account == chosen]
+        show(
+            f"positions request ({attempt}): {'no reply' if late else len(rows)} row(s) in {secs:.2f}s, sec types {dict(Counter(r.contract.secType for r in rows))}, "
+            f"{empty_rows(position_messages)} of {len(position_messages)} message(s) with a zero or missing quantity"
+        )
+        flush_errors(errors)
+    by_id = {i.contract.conId: i for i in items}
+    show(f"  same contracts as the portfolio: {sorted(by_id) == sorted(r.contract.conId for r in rows)}")
+    for n, row in enumerate(rows, 1):
+        match = by_id.get(row.contract.conId)
+        show(f"  position {n} ({row.contract.secType}): position {shape(row.position)}, avgCost {shape(row.avgCost)}")
+        show(f"    contract: {shapes(row.contract, POSITION_CONTRACT_FIELDS)}")
+        if match is not None:
+            show(
+                f"    equals the portfolio item: position {row.position == match.position}, avgCost = averageCost {near(float(row.avgCost), float(match.averageCost))}"
+            )
+
+    options = [full for full in detailed.values() if full is not None and full.secType in OPTION_TYPES]
+    await book_greeks(ib, errors, options)
+
+    _, secs, late = await timed(_stream_account(ib, chosen), REPEAT_WAIT)
+    show(f"second account._stream_account call: {'no reply' if late else 'returned'} in {secs:.3f}s (no new request is sent)")
+    mark, values_before = len(pushed), len(value_messages)
+    started = time.perf_counter() - began
+    await asyncio.sleep(watch)
+    later = pushed[mark:]
+    changed = sum(1 for _, i in later if (old := by_id.get(i.contract.conId)) is not None and i.marketPrice != old.marketPrice)
+    show(
+        f"subscription left open for {watch:g}s: {len(later)} portfolio message(s) at {[round(t - started, 1) for t, _ in later]}s, "
+        f"{changed} with a market price different from the download's, {len(value_messages) - values_before} account value message(s); "
+        f"ib_async now keeps {len(ib.portfolio(chosen))} item(s)"
+    )
+    flush_errors(errors)
+
+
 RAW = {
     "balances": raw_balances,
     "history": raw_history,
@@ -586,6 +865,7 @@ RAW = {
     "options": raw_options,
     "chain": raw_chain,
     "ids": raw_ids,
+    "positions": raw_positions,
 }
 
 

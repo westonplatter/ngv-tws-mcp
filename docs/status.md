@@ -110,7 +110,7 @@ In the brief's build order.
 | `get_price_history`     | yes    | yes   | yes    | yes     | [#24](https://github.com/westonplatter/ngv-tws-mcp/pull/24) | IBKR's inputs; not compared with the connector        |
 | `get_option_chain`      | yes    | yes   | yes    | partly  | [#25](https://github.com/westonplatter/ngv-tws-mcp/pull/25) | Via MCP: AAPL strikes, ids; futures had no price yet  |
 | `get_option_quotes`     | no     | no    | no     | no      |                                                             | Settles whether Greeks arrive on a snapshot           |
-| `get_account_positions` | partly | no    | no     | no      |                                                             | Needs `greeks.py`. The positions request answers      |
+| `get_account_positions` | yes    | no    | no     | no      |                                                             | Probed 2026-12-31; portfolio items carry price, P&L   |
 | `get_portfolio_risk`    | no     | no    | no     | no      |                                                             | Needs `greeks.py`                                     |
 
 ## Supporting pieces
@@ -145,7 +145,8 @@ From the build brief. Tick a line when it has been run on paper.
 On the paper account since 2026-12-09: MES, ES, MCL and CL futures and
 futures options, across four option trading classes. No stock or stock option
 position yet, so stock options in the positions and risk tools cannot be
-checked on paper until one is added.
+checked on paper until one is added. On 2026-12-31 the book held two futures
+and four futures options, and still no stock or stock option.
 
 ## Open and deferred
 
@@ -169,3 +170,7 @@ checked on paper until one is added.
 | Computed Greeks: early exercise, dividends, TWS's own rate                      | Unverified; yield defaults to 0; TWS comparison waits for `get_option_quotes`                         |
 | `get_price_history` not compared with the connector                             | Its market data refused every call on 2026-12-19; compare bar field names and values when it answers  |
 | `get_price_history` pacing limits and delayed-history lag                       | Unseen; the lag needs an open market. See [tws-findings.md](tws-findings.md)                          |
+| `get_account_positions` Greeks for the whole book                               | Unanswered 2026-12-31: option market data mostly silent; time it with the `get_option_quotes` method  |
+| `get_account_positions` stock, stock option, delayed and magnified instruments  | Unseen: the paper book is futures and futures options only; see [tws-findings.md](tws-findings.md)    |
+| `get_account_positions` `daily_pnl`, which IBKR's connector returns             | Needs Weston's decision: it takes a per-position `reqPnLSingle` subscription                          |
+| TWS "Read-Only API" on paper                                                    | Found unticked 2026-12-31 after new positions appeared; re-tick and rerun the preflight               |
