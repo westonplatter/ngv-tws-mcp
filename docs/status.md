@@ -109,7 +109,7 @@ In the brief's build order.
 | `get_account_balances`  | yes    | yes   | yes    | yes     | [#20](https://github.com/westonplatter/ngv-tws-mcp/pull/20) | Reads account updates; fields match IBKR's tool       |
 | `get_price_history`     | yes    | yes   | yes    | yes     | [#24](https://github.com/westonplatter/ngv-tws-mcp/pull/24) | IBKR's inputs; not compared with the connector        |
 | `get_option_chain`      | yes    | yes   | yes    | partly  | [#25](https://github.com/westonplatter/ngv-tws-mcp/pull/25) | Via MCP: AAPL 12-19, futures 12-31; AAPL open owed    |
-| `get_option_quotes`     | yes    | yes   | yes    | partly  | PRLINK                                                      | A short stream. Via MCP: futures; stock options owed  |
+| `get_option_quotes`     | yes    | yes   | yes    | partly  | [#31](https://github.com/westonplatter/ngv-tws-mcp/pull/31) | A short stream. Via MCP: futures; stock options owed  |
 | `get_account_positions` | partly | no    | no     | no      |                                                             | Needs `greeks.py`. The positions request answers      |
 | `get_portfolio_risk`    | no     | no    | no     | no      |                                                             | Needs `greeks.py`                                     |
 
