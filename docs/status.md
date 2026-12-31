@@ -110,7 +110,7 @@ In the brief's build order.
 | `get_price_history`     | yes    | yes   | yes    | yes     | [#24](https://github.com/westonplatter/ngv-tws-mcp/pull/24) | IBKR's inputs; not compared with the connector        |
 | `get_option_chain`      | yes    | yes   | yes    | partly  | [#25](https://github.com/westonplatter/ngv-tws-mcp/pull/25) | Via MCP: AAPL strikes, ids; futures had no price yet  |
 | `get_option_quotes`     | no     | no    | no     | no      |                                                             | Settles whether Greeks arrive on a snapshot           |
-| `get_account_positions` | partly | no    | no     | no      |                                                             | Needs `greeks.py`. The positions request answers      |
+| `get_account_positions` | yes    | yes   | yes    | partly  |                                                             | No option Greeks yet: the quote path is not wired     |
 | `get_portfolio_risk`    | no     | no    | no     | no      |                                                             | Needs `greeks.py`                                     |
 
 ## Supporting pieces
@@ -122,7 +122,7 @@ In the brief's build order.
 | Settings from `TWS_*` variables             | Done                                                                                                                                                 |
 | Futures table (31 roots, 6 aliases)         | Done, verified on paper                                                                                                                              |
 | Request timeout and readable tool errors    | Done                                                                                                                                                 |
-| Fake TWS                                    | Contracts, tickers, account summary, account updates (one stream at a time, row by row), option chains, hanging requests; no positions yet           |
+| Fake TWS                                    | Contracts, tickers, account summary, account updates (one stream at a time, row by row), option chains, hanging requests, positions, daily P&L       |
 | `greeks.py` (Black-76, Black-Scholes, risk) | Done: [#23](https://github.com/westonplatter/ngv-tws-mcp/pull/23) (pricing), then [#28](https://github.com/westonplatter/ngv-tws-mcp/pull/28) (book) |
 | README setup and smoke-test output          | Not started                                                                                                                                          |
 
@@ -145,7 +145,8 @@ From the build brief. Tick a line when it has been run on paper.
 On the paper account since 2026-12-09: MES, ES, MCL and CL futures and
 futures options, across four option trading classes. No stock or stock option
 position yet, so stock options in the positions and risk tools cannot be
-checked on paper until one is added.
+checked on paper until one is added. On 2026-12-31 the book held two futures
+and four futures options, and still no stock or stock option.
 
 ## Open and deferred
 
@@ -170,3 +171,7 @@ checked on paper until one is added.
 | `book_risk` on paper: stock rows, a second currency, real multipliers           | Unverified; tested on made-up figures. Waits for `get_portfolio_risk`                                 |
 | `get_price_history` not compared with the connector                             | Its market data refused every call on 2026-12-19; compare bar field names and values when it answers  |
 | `get_price_history` pacing limits and delayed-history lag                       | Unseen; the lag needs an open market. See [tws-findings.md](tws-findings.md)                          |
+| `get_account_positions` Greeks for the whole book                               | Needs Weston's decision: 4 of 4 only under market data type 4; 1 of 4 under the default type 1        |
+| `get_account_positions` stock, stock option, delayed and magnified instruments  | Unseen: the paper book is futures and futures options only; see [tws-findings.md](tws-findings.md)    |
+| `get_account_positions` `daily_pnl` with the market closed                      | Unseen: futures were open 2026-12-31. Included (Weston), via `reqPnLSingle` per position              |
+| TWS "Read-Only API" on paper                                                    | Seen ticked and unticked on 2026-12-31; rerun the preflight before relying on layer 1                 |

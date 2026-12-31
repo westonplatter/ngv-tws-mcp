@@ -119,6 +119,120 @@ Not settled by this probe:
   documented rule (on a position change, otherwise every three minutes at
   most). Not measured.
 
+## Account positions
+
+Probed on 2026-12-31 at about 00:30 New York time with `raw positions`
+([issue 17](https://github.com/westonplatter/ngv-tws-mcp/issues/17)): futures
+were trading, stock options were closed. The book was futures only: one
+futures option at the start, then two futures and four futures options after
+more positions appeared during the session (not from this server, which
+sends no order). No stock, no stock
+option, no short stock. The probe prints shapes, counts, timings and
+true-or-false relations only, so no figure from the book is recorded here.
+
+| Question                         | Finding                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                  | What the code should do                                                                                                                                                                                                                                                     |
+| -------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| 1. Portfolio items               | Before any request `ib.portfolio()` is empty. After the shared account-updates download (`account._stream_account`, 0.02 to 0.12 s in four runs) every item held `position`, `marketPrice`, `marketValue`, `averageCost`, `unrealizedPNL` and `realizedPNL`, all `Decimal`, and the account id: 6 of 6 rows, futures and futures options alike.                                                                                                                                                                                                                          | Read price, value and unrealized P&L from the portfolio items. No second pricing path is needed for them.                                                                                                                                                                   |
+| 2. Unit of average cost          | Per contract with the multiplier included, for a future and for a futures option. `unrealizedPNL = marketValue - position x averageCost` held on 6 of 6 rows, and `marketValue = position x marketPrice x multiplier` on 6 of 6. The positions request's `avgCost` equalled it on every row.                                                                                                                                                                                                                                                                             | Divide by the contract's multiplier for a per-unit price. See the connector comparison below.                                                                                                                                                                               |
+| 3. Is the contract complete      | Yes, from both sources: `conId`, `symbol`, `secType`, last trade date, `multiplier` (a string), `exchange`, `currency`, `localSymbol` and `tradingClass` are filled; `primaryExchange` is empty; a future has strike 0.0 and an empty right. A contract-details request for the contract exactly as received returned one row each time, in 0.00 to 0.65 s.                                                                                                                                                                                                              | Use the contract as it arrives; no exchange needs filling in.                                                                                                                                                                                                               |
+| 4. Delayed instruments           | Not answered: every instrument in the book was served live. For the two futures the portfolio price was within 0.02 % of the live bid, ask and last (four comparisons). For the one option whose snapshot answered it lay within 1.5 % of bid and ask, nearest the mid, with no last. TWS refreshes the portfolio price only every 180 s (question 8).                                                                                                                                                                                                                   | Nothing yet. Needs a position in an instrument TWS serves delayed.                                                                                                                                                                                                          |
+| 5. Option to its underlying      | A futures option's `symbol` is the root and equals its future's `symbol` (4 of 4); its `tradingClass` differed from the future's on 4 of 4. Its contract details give `underConId`, `underSecType` FUT and `underSymbol`, which is the future's local symbol (4 of 4). A second request by `underConId` alone returns the future and its multiplier.                                                                                                                                                                                                                     | Group and filter on `symbol` with no request. Two contract-details requests per option reach the underlying's multiplier; one of them repeats per distinct future.                                                                                                          |
+| 6. Greeks for every option       | It depends on the market data type asked for, in three runs each. Asked for live (type 1, the server's default) or delayed (type 3), one option of four sent quotes and model Greeks; the other three sent nothing in 30 s and no error code, and one snapshot of all four never answered in 20 s. Asked for delayed frozen (type 4), all four streamed model Greeks in 0.3 to 1.8 s, and one snapshot of all four answered in about 12 s with Greeks, bid and ask on 4 of 4. Under type 4 every ticker was labelled live, including three that type 3 labelled delayed. | Not decided: Weston's call with [issue 16](https://github.com/westonplatter/ngv-tws-mcp/issues/16). A short stream under type 4 fits the time budget; a snapshot takes about 12 s whatever the book. Until then a row with no Greeks is returned with nulls and the reason. |
+| 7. Zero-quantity rows            | TWS sent none: 0 of 6 portfolio messages and 0 of 6 position messages per run. `ib_async` 3.1.0 also drops a row with a zero or missing quantity from `portfolio()` and `positions()`, so one could not reach the tool. Whether TWS sends such a row when a position closes or expires is unseen: it needs a trade.                                                                                                                                                                                                                                                      | No filter needed. If one ever appears, it would be in the events only.                                                                                                                                                                                                      |
+| 8. Keeping the subscription open | A second `_stream_account` call returned in 0.000 s. With nothing asked, TWS pushed every item again every 180 s (three cycles timed), each time with new prices, and 100 to 160 account values per 200 s. New positions arrived at once, unasked: five messages together, and the cached book went from 1 row to 6.                                                                                                                                                                                                                                                     | Leave it open and read the cache. Say in the note that prices and P&L can be up to three minutes old.                                                                                                                                                                       |
+| Positions request                | `reqPositionsAsync` answered in 0.00 to 0.60 s, and again on a repeat. Same contracts, same contract fields, same quantity and cost as the portfolio. It carries no price, value or P&L.                                                                                                                                                                                                                                                                                                                                                                                 | Not needed by the tool: the portfolio items hold everything it returns.                                                                                                                                                                                                     |
+| A future's own details           | `underSecType` is IND and `underSymbol` equals the symbol. `priceMagnifier` was 1 on every row.                                                                                                                                                                                                                                                                                                                                                                                                                                                                          | A future is its own underlying. A magnified root is unseen (see below).                                                                                                                                                                                                     |
+| Daily P&L                        | Portfolio items carry none. `reqPnLSingle` takes the account and a conId, one subscription per position, and must be cancelled. With futures open it filled `dailyPnL`, `unrealizedPnL`, `position` and `value` on 6 of 6 in 0.1 to 1.1 s (six runs, all six positions asked together); `realizedPnL` stayed unset. Its value was within 0.5 % of the portfolio's on 4 of 6 rows and its unrealized P&L on 1 of 6: it is fresher than the portfolio's 180 s push. A closed market is unseen.                                                                             | Not decided. It is a request the issue and the brief do not list; see "Compared with the hosted IBKR connector".                                                                                                                                                            |
+| Market data during the probe     | From about 05:38 to 05:54 UTC every snapshot and stream timed out with no error code, for futures and a stock too, while contract details, the account summary and positions answered at once. Results from that window are left out of this table; the cause is recorded elsewhere in this file. The portfolio items kept their prices throughout.                                                                                                                                                                                                                      | Nothing. One more reason to read prices from the portfolio items.                                                                                                                                                                                                           |
+| "Read-Only API" during the probe | Seen both ways in one session: ticked (error 321 on the open-orders read) and unticked (the same read answers with no error). The probe sends no order either way.                                                                                                                                                                                                                                                                                                                                                                                                       | Nothing in code: layers 2 and 3 of the lock do not depend on it. Rerun the preflight before relying on layer 1.                                                                                                                                                             |
+
+### Compared with the hosted IBKR connector
+
+On 2026-12-31 the connector was signed into the same paper account: its six
+contract ids and quantities equalled the TWS rows, so values could be compared
+in the session. Its `get_account_positions` takes no input and returns
+`positions`, a list with ten fields per row. The rows came sorted by
+description text. It returns no Greeks, no multiplier, no account id and no
+realized P&L.
+
+| Connector field                 | TWS source                                         | Outcome                                                                                    |
+| ------------------------------- | -------------------------------------------------- | ------------------------------------------------------------------------------------------ |
+| `contract_id` (number)          | `contract.conId`                                   | Same ids, 6 of 6.                                                                          |
+| `contract_description` (string) | Built from contract fields                         | 5 of 6 from one rule, the sixth from a second rule seen once. See below.                   |
+| `position` (number, signed)     | `position`                                         | Equal, 6 of 6. A short is negative.                                                        |
+| `market_price`                  | `marketPrice`                                      | Same unit, per unit of the underlying. Within 3 % on 6 of 6, read minutes apart.           |
+| `market_value`                  | `marketValue`                                      | Theirs equals `position x market_price x multiplier`, as ours does.                        |
+| `currency`                      | `contract.currency`                                | Equal, 6 of 6.                                                                             |
+| `average_price`                 | `averageCost` over the contract's multiplier       | Equal, 6 of 6. It is NOT `averageCost`: theirs is per unit, TWS's includes the multiplier. |
+| `unrealized_pnl`                | `unrealizedPNL`                                    | Theirs equals `market_value - position x average_price x multiplier`, 6 of 6.              |
+| `daily_pnl`                     | Not on portfolio items; `reqPnLSingle` has it      | Not compared in value. Needs a request the issue does not list: Weston's call.             |
+| `asset_class`                   | `contract.secType`                                 | Equal, 6 of 6 (FUT and FOP only).                                                          |
+| none                            | Greeks, multiplier, underlying, account, the input | Ours on purpose: the brief asks for contract and position Greeks and a `symbol` filter.    |
+
+**Descriptions.** These differ from the option-chain descriptions above.
+
+- A future: `SYM Mon'YY @EXCHANGE`, 2 of 2. The month was both the contract
+  month and the last trade month on these two, so which one the connector
+  reads is not proven.
+- A futures option: `SYM FOP MonDD'YY STRIKE CALL (CLASS) @EXCHANGE`, with
+  `PUT` for a put and the right in capitals. The date is the last trade date
+  on 3 of 3 rows whose contract month is their expiry month. On the one row
+  whose class settles into a later contract month, the date was that contract
+  month with day 01. One observation.
+- A stock and a stock option: unseen.
+
+**The tool, built 2026-12-31 without Greeks.** By Weston's decisions that day:
+
+- The ten connector fields come first on every row, under IBKR's names.
+  `contract_description` is null, with a note, for a stock, a stock option
+  and a magnified root, whose text was never compared.
+- `average_cost` is added beside `average_price`: TWS's own figure, per
+  contract with the multiplier included, as the Account window shows it.
+- `daily_pnl` is included. Each call subscribes with `reqPnLSingle` per
+  position, takes the first value and cancels every subscription, whether
+  the call succeeds, times out or is cancelled. The wait is
+  `TWS_SNAPSHOT_TIMEOUT`. A position with no value in time has a null and a
+  note; the call does not fail.
+- Price, value and unrealized P&L are the portfolio items', never our own
+  quote. The result's note says they refresh about every three minutes.
+- `symbol` filters on the root, so `MES` returns MES futures and every
+  option on them, and not ES.
+- **Order differs from IBKR's on purpose.** IBKR sorts by description text;
+  ours is by expiry, nearest first, then root, right and strike, with
+  positions that have no expiry last.
+- Ours on top: `symbol`, `local_symbol`, `expiry`, `strike`, `right`,
+  `trading_class`, `multiplier`, `underlying`, `underlying_multiplier`,
+  `account`, `average_cost`, the per-contract Greeks, and the position's
+  figures from `greeks.position_greeks`. `asset_class` is TWS's `secType`, so
+  no separate `sec_type` is returned.
+- Greeks for options are not wired yet: those rows carry nulls and
+  `greeks_reason` says so. A future or a stock is delta 1 and is priced by
+  its own portfolio price.
+
+Compared again through the built tool, same account, the two read about a
+minute apart: contract ids, descriptions, quantities, currency, asset class
+and `average_price` equal on 6 of 6 rows; price, value, unrealized and daily
+P&L within what a minute's price move allows on 6 of 6. Two futures and four
+futures options only.
+
+Not settled by this probe:
+
+- **A stock, a stock option and a short stock.** None in the book. Their
+  portfolio rows, the unit of a stock's average cost, and the connector's
+  description text for them are unseen.
+- **An instrument served delayed** (question 4). Under type 3 three options
+  were labelled delayed but sent no price, so nothing could be compared.
+- **Why type 4 answers where types 1 and 3 do not** (question 6), and whether
+  it holds in the regular session and for stock options.
+- **An empty book and several accounts.** Not observable on this login.
+- **A closed or expired position** (question 7). Needs a trade, which is
+  Weston's to run.
+- **A magnified root** such as ZC: whether the portfolio's price and average
+  cost are in the chain's units or the contract's.
+- **A second currency.** Every row was USD.
+- **A dropped stream.** As for balances: after a TWS restart with the socket
+  still up, the cache would hold the last rows received.
+
 ## Price history
 
 Probed on Saturday 2026-12-19 with every market closed, on MESH7, CLF7, AAPL

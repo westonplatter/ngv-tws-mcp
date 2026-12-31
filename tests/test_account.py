@@ -6,8 +6,8 @@ from typing import Any
 import pytest
 from ib_async import AccountValue
 
-from ngv_tws_mcp import account
-from tests.fake_ib import ACCOUNT, ACCOUNT_SUMMARY, ACCOUNT_UPDATES, FakeIB
+from ngv_tws_mcp import account, greeks
+from tests.fake_ib import ACCOUNT, ACCOUNT_SUMMARY, ACCOUNT_UPDATES, PORTFOLIO, FakeIB
 
 OTHER = "U9999999"
 
@@ -187,3 +187,219 @@ async def test_balances_another_account_during_an_unfinished_download_is_an_erro
     fake.download_gate.set()
     await asyncio.sleep(0.01)
     assert (await account.account_balances(fake, OTHER))["account"] == OTHER
+
+
+# ---- Positions ----
+
+
+async def _rows(fake: FakeIB, **kwargs: Any) -> dict[str, dict[str, Any]]:
+    out = await account.account_positions(fake, **kwargs)
+    return {row["local_symbol"]: row for row in out["positions"]}
+
+
+async def test_positions_have_the_ibkr_connector_fields_first(fake: FakeIB) -> None:
+    # The hosted connector's ten fields, read 2026-12-31. Ours may add fields after them, never drop or rename one.
+    theirs = [
+        "contract_id",
+        "contract_description",
+        "position",
+        "market_price",
+        "market_value",
+        "currency",
+        "average_price",
+        "unrealized_pnl",
+        "daily_pnl",
+        "asset_class",
+    ]
+    assert list(account.IBKR_POSITION_FIELDS) == theirs
+    ours = [
+        "symbol",
+        "local_symbol",
+        "expiry",
+        "strike",
+        "right",
+        "trading_class",
+        "multiplier",
+        "underlying",
+        "underlying_multiplier",
+        "account",
+        "average_cost",
+    ]
+    ours += ["underlying_price", "iv", "delta", "gamma", "theta", "vega", "model_price", "greeks_source", "greeks_reason"]
+    ours += ["position_delta", "position_gamma", "dollar_delta", "dollar_theta", "dollar_vega", "note"]
+    out = await account.account_positions(fake)
+    assert out["account"] == ACCOUNT and out["count"] == len(PORTFOLIO) == 7
+    for row in out["positions"]:
+        assert list(row) == theirs + ours
+
+
+async def test_positions_map_a_future_in_ibkr_units(fake: FakeIB) -> None:
+    mes = (await _rows(fake))["MESH7"]
+    assert mes["contract_id"] == 400000003 and mes["asset_class"] == "FUT" and mes["currency"] == "USD"
+    assert mes["position"] == 2 and isinstance(mes["position"], int)
+    assert mes["market_price"] == 7205.0 and mes["market_value"] == 72050.0 and mes["unrealized_pnl"] == 30.0
+    # TWS's average cost includes the multiplier; IBKR's average_price is per unit.
+    assert mes["average_cost"] == 36010.0 and mes["average_price"] == 7202.0 and mes["multiplier"] == 5.0
+    assert mes["contract_description"] == "MES Mar'27 @CME"
+    assert (mes["symbol"], mes["expiry"], mes["strike"], mes["right"], mes["trading_class"]) == ("MES", "20270319", None, None, "MES")
+    assert mes["underlying"] == "MESH7" and mes["underlying_multiplier"] == 5.0 and mes["account"] == ACCOUNT
+    assert mes["daily_pnl"] == fake.daily_pnl[400000003] and mes["note"] is None
+
+
+async def test_positions_a_short_is_negative_throughout(fake: FakeIB) -> None:
+    es = (await _rows(fake))["ESH7"]
+    assert es["position"] == -1 and es["market_value"] == -360500.0 and es["average_price"] == 7215.0
+    assert es["position_delta"] == -1.0 and es["dollar_delta"] == -360500.0
+
+
+async def test_positions_map_a_futures_option_to_its_future(fake: FakeIB) -> None:
+    rows = await _rows(fake)
+    put = rows["MS3E 20270219 P7200"]
+    assert put["asset_class"] == "FOP" and put["symbol"] == "MES" and put["trading_class"] == "MS3E"
+    assert (put["expiry"], put["strike"], put["right"]) == ("20270219", 7200.0, "P")
+    assert put["underlying"] == "MESH7" and put["multiplier"] == 5.0 and put["underlying_multiplier"] == 5.0
+    assert put["average_cost"] == 1010.0 and put["average_price"] == 202.0
+    assert put["contract_description"] == "MES FOP Feb19'27 7200 PUT (MS3E) @CME"
+    # A class that settles into a later contract month: IBKR writes that month with day 01 (seen once).
+    assert rows["LO 20270217 C60"]["contract_description"] == "CL FOP Mar01'27 60 CALL (LO) @NYMEX"
+    assert rows["LO 20270217 C60"]["underlying"] == "CLH7" and rows["LO 20270217 C60"]["underlying_multiplier"] == 1000.0
+
+
+async def test_positions_stock_and_stock_option_rows(fake: FakeIB) -> None:
+    rows = await _rows(fake, symbol="aapl")
+    shares, call = rows["AAPL"], rows["AAPL 20270115 C350"]
+    assert shares["asset_class"] == "STK" and shares["multiplier"] == 1.0 and shares["average_price"] == shares["average_cost"] == 340.0
+    assert shares["expiry"] is None and shares["position_delta"] == 100.0 and shares["dollar_delta"] == 35000.0
+    assert call["asset_class"] == "OPT" and call["position"] == -2 and call["multiplier"] == 100.0 and call["average_price"] == 11.0
+    assert call["underlying"] == "AAPL" and call["underlying_multiplier"] == 1.0
+    # IBKR's text for a stock or a stock option was never compared, so none is guessed.
+    for row in (shares, call):
+        assert row["contract_description"] is None and "has not been compared" in row["note"]
+
+
+async def test_positions_greeks_are_null_with_the_reason_until_wired(fake: FakeIB) -> None:
+    rows = await _rows(fake)
+    put, future = rows["MS3E 20270219 P7200"], rows["MESH7"]
+    for key in ("iv", "delta", "gamma", "theta", "vega", "model_price", "greeks_source", "underlying_price", "position_delta", "dollar_delta", "dollar_vega"):
+        assert put[key] is None
+    assert account.GREEKS_NOT_WIRED in put["greeks_reason"]
+    # A future is delta 1 and needs no option Greeks.
+    assert (future["delta"], future["gamma"], future["theta"], future["vega"]) == (1.0, 0.0, 0.0, 0.0)
+    assert future["underlying_price"] == 7205.0 and future["dollar_delta"] == 72050.0 and future["greeks_reason"] is None
+
+
+async def test_positions_seam_attaches_greeks_and_scales_them(fake: FakeIB, monkeypatch: pytest.MonkeyPatch) -> None:
+    async def found(_ib: Any, options: list[dict[str, Any]]) -> dict[int, dict[str, Any]]:
+        quote = {"iv": 0.2, "delta": -0.4, "gamma": 0.001, "theta": -1.5, "vega": 8.0, "model_price": 101.0, "greeks_source": "tws", "underlying_price": 7205.0}
+        return {row["contract_id"]: quote for row in options if row["trading_class"] == "MS3E"}
+
+    monkeypatch.setattr(account, "_option_greeks", found)
+    rows = await _rows(fake)
+    put = rows["MS3E 20270219 P7200"]
+    assert put["delta"] == -0.4 and put["greeks_source"] == "tws" and put["underlying_price"] == 7205.0 and put["greeks_reason"] is None
+    assert put["position_delta"] == pytest.approx(-0.4) and put["dollar_delta"] == pytest.approx(-0.4 * 5 * 7205.0)
+    assert put["dollar_theta"] == pytest.approx(-7.5) and put["dollar_vega"] == pytest.approx(40.0)
+    assert rows["MS4E 20270122 P7400"]["delta"] is None  # no quote for this one: still null, with the reason
+
+
+async def test_positions_rows_feed_the_book_risk_maths(fake: FakeIB) -> None:
+    out = await account.account_positions(fake)
+    book = [account.risk_position(row) for row in out["positions"]]
+    assert {p.underlying for p in book} == {"MES", "ES", "CL", "AAPL"}
+    assert all(isinstance(greeks.position_greeks(p), greeks.PositionGreeks) for p in book)
+
+
+async def test_positions_symbol_matches_the_root_only(fake: FakeIB) -> None:
+    for asked in ("MES", "mes", " /mes "):
+        rows = await _rows(fake, symbol=asked)
+        assert set(rows) == {"MESH7", "MS3E 20270219 P7200", "MS4E 20270122 P7400"}  # and not ES
+    assert set(await _rows(fake, symbol="ES")) == {"ESH7"}
+    # Only the positions kept are asked about.
+    fake.requests.clear(), fake.pnl_asked.clear()
+    await _rows(fake, symbol="ES")
+    assert [c.conId for c in fake.requests] == [400000005] and fake.pnl_asked == [400000005]
+
+
+async def test_positions_unknown_root_is_empty_and_names_the_roots_held(fake: FakeIB) -> None:
+    out = await account.account_positions(fake, symbol="NQ")
+    assert out["positions"] == [] and out["count"] == 0
+    assert "No position with root NQ. Roots held: AAPL, CL, ES, MES." in out["note"]
+
+
+async def test_positions_are_ordered_by_expiry_then_root(fake: FakeIB) -> None:
+    out = await account.account_positions(fake)
+    assert [row["local_symbol"] for row in out["positions"]] == [
+        "AAPL 20270115 C350",
+        "MS4E 20270122 P7400",
+        "LO 20270217 C60",
+        "MS3E 20270219 P7200",
+        "ESH7",  # the same expiry as MESH7: by root
+        "MESH7",
+        "AAPL",  # no expiry: last
+    ]
+
+
+async def test_positions_empty_book(fake: FakeIB) -> None:
+    fake.book[ACCOUNT] = []
+    out = await account.account_positions(fake)
+    assert out["positions"] == [] and out["count"] == 0 and out["account"] == ACCOUNT
+    assert fake.pnl_asked == [] and fake.requests == []
+
+
+async def test_positions_use_the_shared_account_updates_subscription(fake: FakeIB) -> None:
+    await account.account_balances(fake)
+    first = await account.account_positions(fake)
+    assert await account.account_positions(fake) == first
+    assert fake.updates_for == [ACCOUNT]  # one request, shared with balances; a repeat would never answer
+
+
+async def test_positions_daily_pnl_subscriptions_are_cancelled(fake: FakeIB) -> None:
+    await account.account_positions(fake)
+    assert sorted(fake.pnl_asked) == sorted(item.contract.conId for item in PORTFOLIO)
+    assert fake.pnl_open == []
+
+
+async def test_positions_late_daily_pnl_is_null_with_a_note_and_still_cancelled(fake: FakeIB) -> None:
+    fake.silent_pnl.add(400000003)
+    rows = await _rows(fake, pnl_wait=0.02)
+    assert rows["MESH7"]["daily_pnl"] is None and "no daily P&L within 0.02 s" in rows["MESH7"]["note"]
+    assert rows["ESH7"]["daily_pnl"] == fake.daily_pnl[400000005] and rows["ESH7"]["note"] is None
+    assert fake.pnl_open == []
+
+
+async def test_positions_cancel_daily_pnl_when_the_call_is_cancelled(fake: FakeIB) -> None:
+    fake.silent_pnl.update(item.contract.conId for item in PORTFOLIO)
+    with pytest.raises(TimeoutError):
+        await asyncio.wait_for(account.account_positions(fake, pnl_wait=5), 0.05)
+    assert fake.pnl_asked and fake.pnl_open == []
+
+
+async def test_positions_concurrent_calls_do_not_share_a_subscription(fake: FakeIB) -> None:
+    one, two = await asyncio.gather(account.account_positions(fake), account.account_positions(fake))
+    assert one == two and all(row["daily_pnl"] is not None for row in two["positions"])
+    assert fake.pnl_open == []
+
+
+async def test_positions_without_contract_details_keep_the_figures(fake: FakeIB) -> None:
+    fake.silent_details.add(400000003)  # the MES future: its own row, and the underlying of both MES options
+    rows = await _rows(fake)
+    mes, put = rows["MESH7"], rows["MS3E 20270219 P7200"]
+    assert mes["contract_description"] is None and "no single contract-details row" in mes["note"]
+    assert mes["market_value"] == 72050.0 and mes["multiplier"] == 5.0 and mes["average_price"] == 7202.0
+    assert put["underlying"] == "MESH7" and put["underlying_multiplier"] is None and "underlying" in put["note"]
+
+
+async def test_positions_drop_a_zero_quantity_row(fake: FakeIB) -> None:
+    closed = PORTFOLIO[-1].__class__(PORTFOLIO[-1].contract, PORTFOLIO[-1].position * 0, account=ACCOUNT)
+    fake.book[ACCOUNT] = [closed, PORTFOLIO[1]]
+    assert set(await _rows(fake)) == {"ESH7"}
+
+
+async def test_positions_several_accounts_need_a_choice_and_keep_apart(fake: FakeIB) -> None:
+    fake.accounts = [ACCOUNT, OTHER]
+    with pytest.raises(account.AccountError, match="Pass account, or set TWS_ACCOUNT"):
+        await account.account_positions(fake)
+    fake.book[OTHER] = [PORTFOLIO[1].__class__(**{**{f: getattr(PORTFOLIO[1], f) for f in PORTFOLIO[1].__slots__}, "account": OTHER})]
+    other = await account.account_positions(fake, default=OTHER)
+    assert other["account"] == OTHER and [row["account"] for row in other["positions"]] == [OTHER]
+    assert len((await account.account_positions(fake, account=ACCOUNT))["positions"]) == len(PORTFOLIO)
