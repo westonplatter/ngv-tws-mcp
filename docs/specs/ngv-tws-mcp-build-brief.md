@@ -149,7 +149,7 @@ Units to match TWS: theta per calendar day (divide the yearly figure by 365) and
 ```
 
 - A future counts as delta 1 per contract; a stock as delta 1 per share. Shorts have negative q.
-- `get_portfolio_risk` groups by underlying root, so options and futures on MES add up together. ES and MES stay separate rows, compared and netted by dollar delta. Each row carries the TWS multiplier for anyone who wants contract equivalents; the server keeps no table of related instruments (Weston, 2026-12-30).
+- `get_portfolio_risk` groups by underlying root, so options and futures on MES add up together. ES and MES stay separate rows, compared and netted by dollar delta. Each row carries the TWS multiplier for anyone who wants contract equivalents; positions on one name whose underlying multipliers differ (a stock and a future that share a ticker) are separate rows, so a row never mixes units; the server keeps no table of related instruments (Weston, 2026-12-30).
 - Always include a `total` row in dollars: dollar delta, theta, vega.
 
 ## Test plan
