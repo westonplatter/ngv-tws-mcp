@@ -75,7 +75,8 @@ contracts `get_option_data` lists.
 `get_option_quotes` returns the Greeks flat, under names the positions and
 risk tools share. From IBKR's: `implied_vol` is `iv`; `option_greeks.delta`,
 `.gamma`, `.theta` and `.vega` keep their names; `option_greeks.option_price`
-is `model_price`; `option_midpoint_iv` is not available from TWS.
+is `model_price`; `option_midpoint_iv` is not available from TWS. `bid_iv`
+and `ask_iv` are TWS's own and have no IBKR counterpart.
 
 ## 2. Call IBKR's tool
 

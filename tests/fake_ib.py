@@ -363,7 +363,7 @@ class FakeIB:
             delay = self.price_delay + self.slow_streams.get(name, 0.0)
             loop.call_later(delay, self._fill, contract.conId, ticker, source, ("bid", "ask", "last", "close", "volume", "marketDataType", "time"))
             if self.greeks_delay is not None:
-                loop.call_later(delay + self.greeks_delay, self._fill, contract.conId, ticker, source, ("modelGreeks",))
+                loop.call_later(delay + self.greeks_delay, self._fill, contract.conId, ticker, source, ("modelGreeks", "bidGreeks", "askGreeks"))
         return ticker
 
     def _fill(self, con_id: int, ticker: Ticker, source: Ticker, names: tuple[str, ...]) -> None:
@@ -504,17 +504,32 @@ TICKERS: dict[str, Ticker] = {
 
 
 def option_tick(  # noqa: PLR0913 - one argument per tick field
-    bid: float | None, ask: float | None, close: float | None, greeks: OptionComputation | None = None, last: float | None = None, kind: int = 1
+    bid: float | None,
+    ask: float | None,
+    close: float | None,
+    greeks: OptionComputation | None = None,
+    last: float | None = None,
+    kind: int = 1,
+    bid_iv: float | None = None,
+    ask_iv: float | None = None,
 ) -> Ticker:
-    return Ticker(bid=bid, ask=ask, last=last, close=close, modelGreeks=greeks, marketDataType=kind, time=_AT)
+    """One option's tick. bid_iv and ask_iv become bid and ask computations that carry only an implied volatility."""
+    sides = {
+        f"{side}Greeks": OptionComputation(
+            tickAttrib=0, impliedVol=iv, delta=None, optPrice=None, pvDividend=None, gamma=None, vega=None, theta=None, undPrice=None
+        )
+        for side, iv in (("bid", bid_iv), ("ask", ask_iv))
+        if iv is not None
+    }
+    return Ticker(bid=bid, ask=ask, last=last, close=close, modelGreeks=greeks, marketDataType=kind, time=_AT, **sides)
 
 
 # What a stream sent for a futures option in an open market on paper TWS (2026-12-31): a bid, an ask and a close, no
-# last, and model Greeks carrying TWS's own underlying price. The numbers are made up.
+# last, model Greeks carrying TWS's own underlying price, and bid and ask computations beside them. The numbers are made up.
 MODEL_GREEKS = OptionComputation(
     tickAttrib=0, impliedVol=0.125, delta=0.52, optPrice=51.6, pvDividend=0.0, gamma=0.0032, vega=3.96, theta=-3.84, undPrice=7206.0
 )
-OPTION_TICK = option_tick(50.0, 52.5, 61.75, MODEL_GREEKS)
+OPTION_TICK = option_tick(50.0, 52.5, 61.75, MODEL_GREEKS, bid_iv=0.121, ask_iv=0.129)
 # A stock option with the market closed, as AAPL's were: a close, bid and ask -1, and no model Greeks.
 CLOSED_TICK = option_tick(-1.0, -1.0, 5.3)
 

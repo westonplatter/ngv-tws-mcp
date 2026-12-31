@@ -376,18 +376,18 @@ The connector nests the Greeks; ours are flat, with names the positions and
 risk tools share (Weston, 2026-12-31). The mapping, pinned by
 `test_option_quotes_pin_the_ibkr_connector_fields`:
 
-| Connector market data name                         | Ours                                                                                   | Outcome                                                                                       |
-| -------------------------------------------------- | -------------------------------------------------------------------------------------- | --------------------------------------------------------------------------------------------- |
-| `bid_ask`                                          | `bid`, `ask`, and `mid`                                                                | Flat, as our `get_price_snapshot`. The connector's inner shape is unseen.                     |
-| `last`                                             | `last`, a number                                                                       | The connector's is an object with a timestamp and flags; unseen.                              |
-| `implied_vol`                                      | `iv`                                                                                   | Renamed. A fraction. TWS's model IV, or the IV solved from the mid when computed.             |
-| `option_greeks.delta`, `.gamma`, `.theta`, `.vega` | `delta`, `gamma`, `theta`, `vega`                                                      | Same names, flat on the row. The connector's theta and vega units are unseen; ours are TWS's. |
-| `option_greeks.option_price`                       | `model_price`                                                                          | Renamed. TWS's model price for `tws`; the price the solved IV reproduces for `computed`.      |
-| `option_midpoint_iv`                               | none                                                                                   | Not available from TWS: it has no such tick. Needs Weston's agreement.                        |
-| `prior_close`                                      | `close`                                                                                | Our `get_price_snapshot`'s name.                                                              |
-| `option_open_interest`, `option_volume`, the rest  | none                                                                                   | Left out of v1.                                                                               |
-| `contract_id`, `contract_id_exs` (inputs)          | `contract_ids`, or `symbol`, `expiry`, `strikes`, `right`, `month`, `trading_class`    | Both ways in (Weston, 2026-12-31): ids as the connector, or the brief's inputs.               |
-| none                                               | `greeks_source`, `underlying_price`, `note`, `skipped`, and each row's identity fields | Ours on purpose: the brief asks for the Greeks source and the underlying price.               |
+| Connector market data name                         | Ours                                                                                         | Outcome                                                                                       |
+| -------------------------------------------------- | -------------------------------------------------------------------------------------------- | --------------------------------------------------------------------------------------------- |
+| `bid_ask`                                          | `bid`, `ask`, and `mid`                                                                      | Flat, as our `get_price_snapshot`. The connector's inner shape is unseen.                     |
+| `last`                                             | `last`, a number                                                                             | The connector's is an object with a timestamp and flags; unseen.                              |
+| `implied_vol`                                      | `iv`                                                                                         | Renamed. A fraction. TWS's model IV, or the IV solved from the mid when computed.             |
+| `option_greeks.delta`, `.gamma`, `.theta`, `.vega` | `delta`, `gamma`, `theta`, `vega`                                                            | Same names, flat on the row. The connector's theta and vega units are unseen; ours are TWS's. |
+| `option_greeks.option_price`                       | `model_price`                                                                                | Renamed. TWS's model price for `tws`; the price the solved IV reproduces for `computed`.      |
+| `option_midpoint_iv`                               | none                                                                                         | Not available from TWS: it has no such tick. Needs Weston's agreement.                        |
+| `prior_close`                                      | `close`                                                                                      | Our `get_price_snapshot`'s name.                                                              |
+| `option_open_interest`, `option_volume`, the rest  | none                                                                                         | Left out of v1.                                                                               |
+| `contract_id`, `contract_id_exs` (inputs)          | `contract_ids`, or `symbol`, `expiry`, `strikes`, `right`, `month`, `trading_class`          | Both ways in (Weston, 2026-12-31): ids as the connector, or the brief's inputs.               |
+| none                                               | `greeks_source`, `underlying_price`, `bid_iv`, `ask_iv`, `rate`, `note`, `skipped`, identity | Ours on purpose: the brief asks for the Greeks source and the underlying price.               |
 
 ### When TWS goes silent
 
@@ -466,7 +466,10 @@ market data type, each watched for 6 or 8 s.
   answered under type 1 every time.
 - **Bid and ask Greeks.** Wherever model Greeks arrived, bid and ask Greeks
   arrived with them, each with an implied volatility, except a bid IV on
-  deep in-the-money calls whose bid is under intrinsic value.
+  deep in-the-money calls whose bid is under intrinsic value. The tool
+  returns them as `bid_iv` and `ask_iv` on rows whose Greeks are TWS's. How
+  their values sit against the model `iv` was not compared before TWS went
+  down; that is owed.
 
 What the code does today: nothing different. The session asks for
 `TWS_MARKET_DATA_TYPE` (1 by default), so a held, quiet option comes back

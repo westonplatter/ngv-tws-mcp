@@ -421,6 +421,20 @@ def model_greeks(ticker: Any) -> dict[str, Any] | None:
     return {"iv": price(g.impliedVol)} | values | {"model_price": price(g.optPrice), "underlying_price": price(g.undPrice)}
 
 
+MAX_IV = 100.0  # an implied volatility of 10,000% or more is a placeholder, not a value
+
+
+def quote_iv(ticker: Any, side: str) -> float | None:
+    """The implied volatility at the bid or the ask price, as TWS computes it (bidGreeks or askGreeks), else None.
+
+    A fraction, as the model's. None when TWS sent no such computation, or one whose volatility is missing,
+    NaN, zero, negative or absurdly large: TWS has no volatility for a bid under intrinsic value. Paper TWS
+    (2026-12-31): these arrived with the model Greeks, never without them.
+    """
+    value = price(getattr(getattr(ticker, f"{side}Greeks", None), "impliedVol", None))
+    return value if value is not None and 0.0 < value < MAX_IV else None
+
+
 def rate_for(expiry: datetime, rate: float) -> float:
     """The risk-free rate for an option expiring at expiry: the one place the computed Greeks get their rate.
 
@@ -458,7 +472,7 @@ def computed_greeks(details: ContractDetails, mid: float | None, underlying: flo
     return found, "TWS sent no model Greeks in time; these are computed from the mid."
 
 
-NO_GREEKS: dict[str, Any] = {"iv": None, "delta": None, "gamma": None, "theta": None, "vega": None, "model_price": None}
+NO_GREEKS: dict[str, Any] = {"iv": None, "bid_iv": None, "ask_iv": None, "delta": None, "gamma": None, "theta": None, "vega": None, "model_price": None}
 
 
 def option_quote(  # noqa: PLR0913 - one option, its ticker, and what the fallback needs
@@ -471,7 +485,9 @@ def option_quote(  # noqa: PLR0913 - one option, its ticker, and what the fallba
     bid and an ask above zero: a one-sided quote is not a price. Prices are as TWS quotes them; strike,
     underlying_price, the Greeks and model_price are in the strike's unit (they differ where price_magnifier
     is not 1). underlying_price is the price the row's Greeks rest on: TWS's own for model Greeks, else the
-    one given. under is the underlying's contract, for its name. rate is the rate a computed row used, and
+    one given. under is the underlying's contract, for its name. bid_iv and ask_iv are TWS's own implied
+    volatilities at the bid and at the ask, reported only on a row whose Greeks are TWS's, and never waited
+    for or computed here. rate is the rate a computed row used, and
     null on any other row: TWS does not say which rate its model used.
     """
     c = details.contract
@@ -504,9 +520,10 @@ def option_quote(  # noqa: PLR0913 - one option, its ticker, and what the fallba
         source = "computed"
     if found is None:
         return row | NO_GREEKS | {"greeks_source": None, "underlying_price": underlying, "rate": None, "note": note}
-    if found["underlying_price"] is None:
-        found = found | {"underlying_price": underlying}
-    return row | {"rate": None} | found | {"greeks_source": source} | ({"note": note} if note else {})
+    sides = {"bid_iv": quote_iv(ticker, "bid"), "ask_iv": quote_iv(ticker, "ask")} if source == "tws" else {}
+    tail = {"greeks_source": source, "underlying_price": found["underlying_price"] if found["underlying_price"] is not None else underlying}
+    tail |= {"rate": found.get("rate")} | ({"note": note} if note else {})
+    return row | NO_GREEKS | {key: found[key] for key in NO_GREEKS if key in found} | sides | tail
 
 
 def _quotes_note(found: list[ContractDetails], rows: list[dict[str, Any]], rate: float, wait: float) -> str | None:

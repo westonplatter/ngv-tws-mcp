@@ -202,10 +202,13 @@ async def get_option_quotes(  # noqa: PLR0913 - the brief's six inputs, and cont
 
     Each row of quotes says which contract it is (symbol, expiry, strike as a string as get_option_chain
     writes it, right C or P, trading_class, multiplier, currency, exchange, underlying, contract_id, description), then
-    bid, ask, mid, last, close and data (live or delayed, as TWS served it), then iv, delta, gamma, theta,
-    vega and model_price, then greeks_source, underlying_price and rate. iv is a fraction (0.2 is 20%), theta is
+    bid, ask, mid, last, close and data (live or delayed, as TWS served it), then iv, bid_iv, ask_iv, delta,
+    gamma, theta, vega and model_price, then greeks_source, underlying_price and rate. iv is a fraction (0.2 is 20%), theta is
     per calendar day, vega per 1 volatility point, and all are per one unit of the underlying, not per
     contract: multiply by multiplier for money.
+
+    bid_iv and ask_iv are the implied volatility at the bid price and at the ask price, as TWS computes
+    them; they are null when TWS sent none, and always null on a "computed" row or a row with no Greeks.
 
     Against the hosted IBKR connector's get_price_snapshot, the same values under flat names: its implied_vol
     is iv; its option_greeks.delta, gamma, theta and vega keep their names; its option_greeks.option_price
