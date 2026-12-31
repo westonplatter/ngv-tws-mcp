@@ -1,14 +1,17 @@
 """Ticker to JSON and the price snapshot, against the fake."""
 
-from datetime import date, datetime, timedelta, timezone
+import asyncio
+from datetime import UTC, date, datetime, timedelta, timezone
 from typing import Any, get_args
 
 import pytest
 from ib_async import BarData, Contract, ContractDetails, Ticker
+from ib_async.objects import OptionComputation
 
-from ngv_tws_mcp import marketdata, server
+from ngv_tws_mcp import greeks, marketdata, server
 from ngv_tws_mcp.contracts import ContractError
-from tests.fake_ib import TICKERS, FakeIB
+from tests import fake_ib
+from tests.fake_ib import CLOSED_TICK, MODEL_GREEKS, TICKERS, FakeIB, option_tick
 
 
 @pytest.mark.parametrize(("raw", "expected"), [(None, None), (float("nan"), None), (-1.0, None), (0.0, 0.0), (81.67, 81.67), (5, 5.0)])
@@ -354,3 +357,451 @@ async def test_price_history_error_for_no_request_explains_an_empty_answer(fake:
 async def test_price_history_unknown_month(fake: FakeIB) -> None:
     with pytest.raises(ContractError, match="MES has no contract for Z9"):
         await marketdata.price_history(fake, "MES", month="Z9")
+
+
+# --- get_option_quotes ---
+
+# The hosted IBKR connector has no get_option_quotes; its get_price_snapshot quotes option contracts. These are
+# its market data names for an option, from its published schema (2026-12-31; its output was never seen: it
+# returned an empty object for option contracts on 2026-12-19 and 2026-12-31).
+# Weston chose flat names for the Greeks (2026-12-31), shared with the positions and risk tools, so each of the
+# connector's names maps to one of ours. A rename on either side must change this table.
+IBKR_TO_OURS = {
+    "implied_vol": "iv",
+    "option_greeks.delta": "delta",
+    "option_greeks.gamma": "gamma",
+    "option_greeks.theta": "theta",
+    "option_greeks.vega": "vega",
+    "option_greeks.option_price": "model_price",
+}
+IBKR_RESHAPED = {"bid_ask": {"bid", "ask", "mid"}, "last": {"last"}, "prior_close": {"close"}, "top_status": {"data"}}  # ours are flat, as get_price_snapshot's
+IBKR_LEFT_OUT = {
+    "option_midpoint_iv",
+    "option_open_interest",
+    "option_volume",
+    "volume",
+    "change",
+    "plprice",
+}  # TWS has no midpoint-IV tick; the rest are not in the brief
+IDENTITY = {
+    "symbol",
+    "expiry",
+    "strike",
+    "right",
+    "trading_class",
+    "multiplier",
+    "currency",
+    "exchange",
+    "underlying",
+    "price_magnifier",
+    "contract_id",
+    "description",
+}
+OURS = IDENTITY | {
+    "greeks_source",
+    "underlying_price",
+    "rate",
+    "bid_iv",
+    "ask_iv",
+}  # bid_iv and ask_iv: TWS's, no connector counterpart  # and note, on a row that needs one
+GREEK_KEYS = ("iv", "delta", "gamma", "theta", "vega", "model_price")
+NOW = datetime(2026, 12, 9, 15, 0, tzinfo=UTC)
+MES = {"symbol": "MES", "expiry": "20261211", "strikes": [7175, 7225]}
+
+
+@pytest.fixture(autouse=True)
+def fixed_now(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(marketdata, "now", lambda: NOW)
+
+
+async def test_option_quotes_pin_the_ibkr_connector_fields(fake: FakeIB) -> None:
+    out = await marketdata.option_quotes(fake, **MES)
+    reshaped = set().union(*IBKR_RESHAPED.values())
+    assert set(IBKR_TO_OURS.values()) == set(GREEK_KEYS)
+    for row in out["quotes"]:
+        assert set(row) == set(IBKR_TO_OURS.values()) | reshaped | OURS
+        assert not {"implied_vol", "option_greeks", "option_price"} & set(row)  # the connector's own names are not used
+        assert not IBKR_LEFT_OUT & set(row)
+    assert set(out) == {"count", "quotes", "skipped"}
+
+
+async def test_option_quotes_with_model_greeks_are_from_tws(fake: FakeIB) -> None:
+    out = await marketdata.option_quotes(fake, **MES)
+    assert out["count"] == 4
+    assert [(row["strike"], row["right"]) for row in out["quotes"]] == [("7175", "C"), ("7175", "P"), ("7225", "C"), ("7225", "P")]
+    row = out["quotes"][0]
+    assert {key: row[key] for key in IDENTITY - {"contract_id"}} == {
+        "symbol": "MES",
+        "expiry": "20261211",
+        "strike": "7175",
+        "right": "C",
+        "trading_class": "MS2E",
+        "multiplier": 5.0,
+        "currency": "USD",
+        "exchange": "CME",
+        "underlying": "MESZ6",
+        "price_magnifier": 1,
+        "description": "MES (MS2E) Dec11'26 7175 Call Fut.Option(5) @CME",
+    }
+    assert isinstance(row["contract_id"], int)
+    assert (row["bid"], row["ask"], row["mid"], row["last"], row["close"], row["data"]) == (50.0, 52.5, 51.25, None, 61.75, "live")
+    assert row["greeks_source"] == "tws"
+    assert {key: row[key] for key in GREEK_KEYS} == {"iv": 0.125, "delta": 0.52, "gamma": 0.0032, "theta": -3.84, "vega": 3.96, "model_price": 51.6}
+    assert row["model_price"] != row["mid"]  # TWS's model price, not the mid
+    assert row["underlying_price"] == 7206.0  # TWS's own, from the model Greeks, not the future's last
+    assert row["rate"] is None  # TWS does not say which rate its model used
+    assert (row["bid_iv"], row["ask_iv"]) == (0.121, 0.129)  # TWS's own, at the bid and at the ask
+    assert list(row)[list(row).index("iv") :] == [
+        "iv",
+        "bid_iv",
+        "ask_iv",
+        "delta",
+        "gamma",
+        "theta",
+        "vega",
+        "model_price",
+        "greeks_source",
+        "underlying_price",
+        "rate",
+    ]
+    assert "note" not in row and "note" not in out and out["skipped"] == []
+
+
+async def test_option_quotes_cancel_every_line_on_success(fake: FakeIB) -> None:
+    await marketdata.option_quotes(fake, **MES)
+    assert len(fake.streams) == 5 and fake.streams[0] == "MESZ6"  # the underlying first, then four options
+    assert sorted(fake.cancelled) == sorted(fake.streams) and fake.open_lines == [] and marketdata._lines == {}
+
+
+async def test_option_quotes_wait_only_until_the_greeks_arrive(fake: FakeIB) -> None:
+    fake.price_delay, fake.greeks_delay = 0.01, 0.03
+    loop = asyncio.get_running_loop()
+    start = loop.time()
+    out = await marketdata.option_quotes(fake, **MES, wait=5.0)
+    assert loop.time() - start < 1.0
+    assert {row["greeks_source"] for row in out["quotes"]} == {"tws"} and fake.open_lines == []
+
+
+async def test_option_quotes_without_model_greeks_are_computed_from_the_mid(fake: FakeIB) -> None:
+    # The fake's MESZ6 last is 7206.25; MS2E expires 2026-12-11 15:00 US/Central, two days and six hours after NOW.
+    years = greeks.years_to_expiry(datetime(2026, 12, 11, 21, 0, tzinfo=UTC), NOW)
+    truth = greeks.black76(greeks.OptionInputs("C", 7206.25, 7175.0, years, 0.04), 0.2)
+    fake.option_ticks["MS2E 20261211 C7175"] = option_tick(truth.price - 0.5, truth.price + 0.5, 60.0)
+    out = await marketdata.option_quotes(fake, **MES, right="C", wait=0.05)
+    computed, from_tws = out["quotes"]
+    assert computed["greeks_source"] == "computed" and computed["iv"] == pytest.approx(0.2, abs=1e-6)
+    assert {key: computed[key] for key in GREEK_KEYS[1:]} == pytest.approx(
+        {"delta": truth.delta, "gamma": truth.gamma, "theta": truth.theta, "vega": truth.vega, "model_price": truth.price}
+    )
+    assert computed["model_price"] == pytest.approx(computed["mid"])  # the price the solved iv reproduces
+    assert computed["rate"] == 0.04 and from_tws["rate"] is None
+    assert (computed["bid_iv"], computed["ask_iv"]) == (None, None) and from_tws["bid_iv"] == 0.121  # never computed here
+    assert computed["underlying_price"] == 7206.25 and "computed from the mid" in computed["note"]
+    assert from_tws["greeks_source"] == "tws" and "note" not in from_tws
+    assert (
+        "no model Greeks for 1 of 2 contracts within 0.05 seconds" in out["note"] and "Black-76" in out["note"] and "fixed TWS_RATE rate (4.00%" in out["note"]
+    )
+    assert "approximate for American options" in out["note"] and "16:00 New York" not in out["note"]
+
+
+async def test_option_quotes_closed_market_gives_null_greeks_and_says_why(fake: FakeIB) -> None:
+    fake.option_ticks["AAPL 20261218 C350"] = fake.option_ticks["AAPL 20261218 P350"] = CLOSED_TICK
+    out = await marketdata.option_quotes(fake, "AAPL", "20261218", [350], wait=0.05)
+    for row in out["quotes"]:
+        assert (row["symbol"], row["underlying"], row["multiplier"], row["trading_class"]) == ("AAPL", "AAPL", 100.0, "AAPL")
+        assert (row["bid"], row["ask"], row["mid"], row["close"]) == (None, None, None, 5.3)
+        assert all(row[key] is None for key in (*GREEK_KEYS, "bid_iv", "ask_iv")) and row["greeks_source"] is None and row["rate"] is None
+        assert "no bid and ask to compute them from" in row["note"] and row["underlying_price"] == 348.57
+    assert "no model Greeks for 2 of 2 contracts" in out["note"] and "Black" not in out["note"]
+    assert fake.open_lines == []
+
+
+async def test_option_quotes_never_wait_past_the_timeout_and_still_cancel(fake: FakeIB) -> None:
+    fake.greeks_delay = None  # model Greeks never arrive
+    loop = asyncio.get_running_loop()
+    start = loop.time()
+    out = await marketdata.option_quotes(fake, **MES, wait=0.1)
+    assert 0.1 <= loop.time() - start < 1.0
+    assert {row["greeks_source"] for row in out["quotes"]} == {"computed"}
+    assert sorted(fake.cancelled) == sorted(fake.streams) and len(fake.streams) == 5 and fake.open_lines == []
+
+
+async def test_option_quotes_cancel_every_line_when_the_request_times_out(fake: FakeIB) -> None:
+    fake.greeks_delay = None
+    with pytest.raises(TimeoutError):
+        await asyncio.wait_for(marketdata.option_quotes(fake, **MES, wait=30.0), 0.1)  # as server.answer() does
+    assert len(fake.streams) == 5 and sorted(fake.cancelled) == sorted(fake.streams) and fake.open_lines == [] and marketdata._lines == {}
+
+
+async def test_option_quotes_a_one_sided_quote_is_not_a_mid(fake: FakeIB) -> None:
+    fake.option_ticks["MS2E 20261211 C7175"] = option_tick(0.0, 0.05, 0.05)
+    out = await marketdata.option_quotes(fake, "MES", "20261211", [7175], "C", wait=0.05)
+    row = out["quotes"][0]
+    assert (row["bid"], row["ask"], row["mid"]) == (0.0, 0.05, None) and row["greeks_source"] is None and "no bid and ask" in row["note"]
+
+
+async def test_option_quotes_a_mid_no_volatility_prices_says_so(fake: FakeIB) -> None:
+    fake.option_ticks["MS2E 20261211 C7175"] = option_tick(9.0, 11.0, 10.0)  # under intrinsic: the future is at 7206.25
+    row = (await marketdata.option_quotes(fake, "MES", "20261211", [7175], "C", wait=0.05))["quotes"][0]
+    assert row["delta"] is None and row["greeks_source"] is None and "mid is at or under discounted intrinsic value" in row["note"]
+
+
+async def test_option_quotes_use_tws_underlying_when_its_own_line_is_silent(fake: FakeIB) -> None:
+    # Another tool's pending snapshot can starve the underlying's stream (paper TWS, 2026-12-31).
+    fake.silent_streams.add("MESZ6")
+    fake.option_ticks["MS2E 20261211 C7175"] = option_tick(40.0, 42.0, 60.0)
+    computed, from_tws = (await marketdata.option_quotes(fake, **MES, right="C", wait=0.05))["quotes"]
+    assert from_tws["greeks_source"] == "tws" and from_tws["underlying_price"] == 7206.0
+    assert computed["greeks_source"] == "computed" and computed["underlying_price"] == 7206.0
+
+
+async def test_option_quotes_wait_for_the_underlying_when_tws_greeks_carry_no_price(fake: FakeIB) -> None:
+    # Paper TWS (2026-12-31): MES model Greeks came with undPrice None, and the future's line ticked after them.
+    bare = OptionComputation(tickAttrib=0, impliedVol=0.125, delta=0.52, optPrice=51.6, gamma=0.0032, vega=3.96, theta=-3.84, undPrice=None)
+    fake.option_ticks["MS2E 20261211 C7175"] = option_tick(50.0, 52.5, 61.75, bare)
+    fake.slow_streams["MESZ6"] = 0.1
+    row = (await marketdata.option_quotes(fake, "MES", "20261211", [7175], "C", wait=2.0))["quotes"][0]
+    assert row["greeks_source"] == "tws" and row["underlying_price"] == 7206.25  # the future's last, once its line ticked
+
+
+async def test_option_quotes_do_not_wait_for_the_underlying_when_tws_sent_its_price(fake: FakeIB) -> None:
+    fake.silent_streams.add("MESZ6")
+    loop = asyncio.get_running_loop()
+    start = loop.time()
+    row = (await marketdata.option_quotes(fake, "MES", "20261211", [7175], "C", wait=5.0))["quotes"][0]
+    assert loop.time() - start < 1.0 and row["underlying_price"] == 7206.0
+
+
+async def test_option_quotes_no_underlying_price_at_all_says_so(fake: FakeIB) -> None:
+    fake.silent_streams.add("MESZ6")
+    fake.greeks_delay = None
+    row = (await marketdata.option_quotes(fake, "MES", "20261211", [7175], "C", wait=0.05))["quotes"][0]
+    assert row["greeks_source"] is None and row["underlying_price"] is None and "no underlying price" in row["note"]
+
+
+async def test_option_quotes_skip_missing_strikes_and_name_them(fake: FakeIB) -> None:
+    out = await marketdata.option_quotes(fake, "MES", "20261211", [7200, 7210])
+    assert [(row["strike"], row["right"]) for row in out["quotes"]] == [("7200", "C")] and out["count"] == 1
+    assert [(row["strike"], row["right"]) for row in out["skipped"]] == [("7200", "P"), ("7210", "C"), ("7210", "P")]
+    assert fake.streams == ["MESZ6", "MS2E 20261211 C7200"]  # no line for a contract TWS does not list
+
+
+async def test_option_quotes_magnified_root_keeps_tws_units_and_says_so(fake: FakeIB) -> None:
+    # ZC: the future is quoted in cents (ZCH7 close 441.5) and so is the option; strike and Greeks are in dollars.
+    years = greeks.years_to_expiry(datetime(2027, 1, 22, 21, 0, tzinfo=UTC), NOW)  # no expiry time for CBOT in the fake: 16:00 New York
+    truth = greeks.black76(greeks.OptionInputs("C", 4.415, 4.4, years, 0.04), 0.25)
+    fake.greeks_delay = None
+    fake.option_ticks["OZC 20270122 C440"] = option_tick(truth.price * 100 - 0.25, truth.price * 100 + 0.25, 9.0)
+    out = await marketdata.option_quotes(fake, "ZC", "20270122", ["4.4"], "C", wait=0.05)
+    row = out["quotes"][0]
+    assert row["price_magnifier"] == 100 and row["underlying"] == "ZCH7" and row["strike"] == "4.4"
+    assert row["mid"] == pytest.approx(truth.price * 100) and row["underlying_price"] == pytest.approx(4.415)
+    assert row["iv"] == pytest.approx(0.25, abs=1e-6) and row["model_price"] == pytest.approx(truth.price)
+    assert "TWS quotes ZC prices at price_magnifier times the strike's unit" in out["note"] and "16:00 New York: an assumption" in out["note"]
+
+
+async def test_option_quotes_stock_option_uses_black_scholes(fake: FakeIB) -> None:
+    years = greeks.years_to_expiry(datetime(2026, 12, 18, 21, 15, tzinfo=UTC), NOW)  # 16:15 US/Eastern
+    truth = greeks.black_scholes(greeks.OptionInputs("P", 348.57, 350.0, years, 0.03), 0.3)
+    fake.greeks_delay = None
+    fake.option_ticks["AAPL 20261218 P350"] = option_tick(truth.price - 0.05, truth.price + 0.05, 5.0)
+    out = await marketdata.option_quotes(fake, "AAPL", "20261218", [350], "P", wait=0.05, rate=0.03)
+    row = out["quotes"][0]
+    assert row["greeks_source"] == "computed" and row["iv"] == pytest.approx(0.3, abs=1e-6)
+    assert (
+        row["delta"] == pytest.approx(truth.delta)
+        and "Black-Scholes with no dividends at the fixed TWS_RATE rate (3.00%" in out["note"]
+        and row["rate"] == 0.03
+    )
+
+
+async def test_option_quotes_errors_open_no_line(fake: FakeIB) -> None:
+    with pytest.raises(ContractError, match="one call quotes at most 40"):
+        await marketdata.option_quotes(fake, "MES", "20261211", list(range(7000, 7525, 25)))
+    with pytest.raises(ContractError, match="Use get_option_chain"):
+        await marketdata.option_quotes(fake, "MES", "20261212", [7175])
+    assert fake.streams == []
+
+
+async def _chain_ids(fake: FakeIB, *asks: tuple[str, str, float, str]) -> list[int]:
+    """Contract ids as get_option_chain would hand them out, one per (symbol, expiry, strike, right)."""
+    ids = []
+    for sym, expiry, strike, right in asks:
+        found = (await marketdata.contracts.resolve_options(fake, sym, expiry, [strike], right)).found
+        ids.append(found[0].contract.conId)  # type: ignore[union-attr]
+    return ids
+
+
+async def test_option_quotes_every_class_on_a_shared_date_has_its_own_rows(fake: FakeIB) -> None:
+    # CL's Jan 14 is listed by LO (on CLG7) and XL2 (on CLH7): both come back, each row naming its class and underlying.
+    out = await marketdata.option_quotes(fake, "CL", "20270114", [57])
+    assert [(row["trading_class"], row["underlying"], row["right"]) for row in out["quotes"]] == [
+        ("LO", "CLG7", "C"),
+        ("LO", "CLG7", "P"),
+        ("XL2", "CLH7", "C"),
+        ("XL2", "CLH7", "P"),
+    ]
+    assert len({row["contract_id"] for row in out["quotes"]}) == 4 and len({row["description"] for row in out["quotes"]}) == 4
+    assert fake.streams[:2] == ["CLG7", "CLH7"] and len(fake.streams) == 6 and fake.open_lines == []
+    narrowed = await marketdata.option_quotes(fake, "CL", "20270114", [57], trading_class="XL2")
+    assert {row["trading_class"] for row in narrowed["quotes"]} == {"XL2"} and narrowed["count"] == 2
+
+
+async def test_option_quotes_each_class_rests_on_its_own_underlying(fake: FakeIB) -> None:
+    # No model Greeks: each class is computed from its own future's price, not the first one's.
+    fake.greeks_delay = None
+    fake.option_ticks["CLH7"] = Ticker(close=58.4, marketDataType=1)  # the fake's CLG7 closed at 57.2
+    fake.option_ticks["LO 20270114 C57"] = fake.option_ticks["XL2 20270114 C57"] = option_tick(1.9, 2.1, 2.0)
+    out = await marketdata.option_quotes(fake, "CL", "20270114", [57], "C", wait=0.05)
+    assert [(row["trading_class"], row["underlying_price"], row["greeks_source"]) for row in out["quotes"]] == [
+        ("LO", 57.2, "computed"),
+        ("XL2", 58.4, "computed"),
+    ]
+
+
+async def test_option_quotes_by_contract_id_match_the_symbol_form(fake: FakeIB) -> None:
+    by_symbol = await marketdata.option_quotes(fake, **MES)
+    ids = [row["contract_id"] for row in by_symbol["quotes"]]
+    fake.streams.clear(), fake.cancelled.clear()
+    by_id = await marketdata.option_quotes(fake, contract_ids=list(reversed(ids)))
+    assert by_id["quotes"] == list(reversed(by_symbol["quotes"])) and by_id["skipped"] == []  # the order given, the same rows
+    assert fake.streams[0] == "MESZ6" and len(fake.streams) == 5 and sorted(fake.cancelled) == sorted(fake.streams) and fake.open_lines == []
+
+
+async def test_option_quotes_by_contract_id_mix_underlyings_and_expiries(fake: FakeIB) -> None:
+    ids = await _chain_ids(fake, ("AAPL", "20261218", 350, "P"), ("MES", "20261211", 7175, "C"), ("ZC", "20270122", 4.4, "C"))
+    out = await marketdata.option_quotes(fake, contract_ids=ids)
+    assert [(row["symbol"], row["expiry"], row["strike"], row["right"], row["underlying"], row["price_magnifier"]) for row in out["quotes"]] == [
+        ("AAPL", "20261218", "350", "P", "AAPL", 1),
+        ("MES", "20261211", "7175", "C", "MESZ6", 1),
+        ("ZC", "20270122", "4.4", "C", "ZCH7", 100),
+    ]
+    assert [row["contract_id"] for row in out["quotes"]] == ids
+    assert fake.streams[:3] == ["AAPL", "MESZ6", "ZCH7"] and len(fake.streams) == 6 and fake.open_lines == []
+
+
+async def test_option_quotes_by_contract_id_skip_an_unknown_id_and_refuse_a_future(fake: FakeIB) -> None:
+    (good,) = await _chain_ids(fake, ("MES", "20261211", 7175, "C"))
+    out = await marketdata.option_quotes(fake, contract_ids=[good, 7])
+    assert out["count"] == 1 and out["skipped"] == [{"contract_id": 7, "reason": "TWS lists no contract with that id."}]
+    future = fake_ib.CONTRACT_DETAILS[("FUT", "MES", "CME")][0].contract
+    assert future is not None
+    fake.streams.clear()
+    with pytest.raises(ContractError, match=r"\(FUT\), not an option"):
+        await marketdata.option_quotes(fake, contract_ids=[good, future.conId])
+    assert fake.streams == []
+
+
+async def test_option_quotes_take_one_form_or_the_other(fake: FakeIB) -> None:
+    for extra in ({"symbol": "MES"}, {"expiry": "20261211"}, {"strikes": [7175]}, {"right": "C"}, {"month": "Z6"}, {"trading_class": "MS2E"}):
+        with pytest.raises(ContractError, match="Give either contract_ids, or symbol with expiry and strikes, not both"):
+            await marketdata.option_quotes(fake, contract_ids=[7], **extra)
+    with pytest.raises(ContractError, match=r"Give contract_ids, or symbol, expiry and strikes together \(expiry, strikes missing\)"):
+        await marketdata.option_quotes(fake, "MES")
+    with pytest.raises(ContractError, match=r"\(symbol, expiry, strikes missing\)"):
+        await marketdata.option_quotes(fake)
+    assert fake.requests == [] and fake.option_requests == [] and fake.id_requests == [] and fake.streams == []
+
+
+async def test_quote_options_takes_resolved_contracts_without_the_tool(fake: FakeIB) -> None:
+    # The path the positions tool uses: resolve held contract ids, then quote them.
+    ids = await _chain_ids(fake, ("MES", "20261211", 7175, "C"), ("AAPL", "20261218", 350, "P"))
+    opts = await marketdata.contracts.resolve_option_ids(fake, ids)
+    rows = await marketdata.quote_options(fake, opts.found, opts.underlyings)
+    assert [row["contract_id"] for row in rows] == ids and {row["greeks_source"] for row in rows} == {"tws"}
+    assert fake.open_lines == [] and marketdata._lines == {}
+    rows = await marketdata.quote_options(fake, opts.found, {})  # underlyings unknown: no line for them, TWS's own price
+    assert [row["underlying"] for row in rows] == ["MESZ6", "AAPL"] and all(row["underlying_price"] == 7206.0 for row in rows)
+
+
+async def test_option_quotes_take_the_rate_from_one_place(fake: FakeIB, monkeypatch: pytest.MonkeyPatch) -> None:
+    # rate_for is the seam a curve by expiry would replace: what it returns is what the row is computed with, and says.
+    seen: list[tuple[datetime, float]] = []
+
+    def curve(expiry: datetime, rate: float) -> float:
+        seen.append((expiry, rate))
+        return 0.07
+
+    monkeypatch.setattr(marketdata, "rate_for", curve)
+    fake.greeks_delay = None
+    fake.option_ticks["MS2E 20261211 C7175"] = option_tick(60.0, 62.0, 61.0)
+    row = (await marketdata.option_quotes(fake, "MES", "20261211", [7175], "C", wait=0.05, rate=0.04))["quotes"][0]
+    assert row["greeks_source"] == "computed" and row["rate"] == 0.07
+    assert seen == [(datetime(2026, 12, 11, 21, 0, tzinfo=UTC), 0.04)]  # the option's own expiry moment, and the constant
+
+
+@pytest.mark.parametrize(
+    ("bid_iv", "ask_iv", "expected"),
+    [
+        (0.121, 0.129, (0.121, 0.129)),
+        (None, 0.129, (None, 0.129)),  # one side only: a bid under intrinsic value has no volatility
+        (0.121, None, (0.121, None)),
+        (None, None, (None, None)),
+        (-1.0, 0.0, (None, None)),  # placeholders
+        (float("nan"), 1.7976931348623157e308, (None, None)),
+        (-0.2, 100.0, (None, None)),
+    ],
+)
+async def test_option_quotes_bid_and_ask_iv_are_tws_values_or_null(fake: FakeIB, bid_iv: float | None, ask_iv: float | None, expected: tuple[Any, Any]) -> None:
+    fake.option_ticks["MS2E 20261211 C7175"] = option_tick(50.0, 52.5, 61.75, MODEL_GREEKS, bid_iv=bid_iv, ask_iv=ask_iv)
+    row = (await marketdata.option_quotes(fake, "MES", "20261211", [7175], "C"))["quotes"][0]
+    assert (row["bid_iv"], row["ask_iv"]) == expected and row["greeks_source"] == "tws" and row["iv"] == 0.125
+
+
+async def test_option_quotes_bid_and_ask_iv_are_not_waited_for_or_computed(fake: FakeIB) -> None:
+    # Bid and ask computations with no model Greeks: the row is computed, and its bid_iv and ask_iv stay null.
+    fake.option_ticks["MS2E 20261211 C7175"] = option_tick(60.0, 62.0, 61.0, bid_iv=0.121, ask_iv=0.129)
+    row = (await marketdata.option_quotes(fake, "MES", "20261211", [7175], "C", wait=0.05))["quotes"][0]
+    assert row["greeks_source"] == "computed" and (row["bid_iv"], row["ask_iv"]) == (None, None)
+    # An empty computation object, as TWS can send: null, and the wait is not held open for it.
+    empty = OptionComputation(tickAttrib=0, impliedVol=None, delta=None, optPrice=None, pvDividend=None, gamma=None, vega=None, theta=None, undPrice=None)
+    tick = option_tick(50.0, 52.5, 61.75, MODEL_GREEKS)
+    tick.bidGreeks = empty
+    fake.option_ticks["MS2E 20261211 C7175"] = tick
+    loop = asyncio.get_running_loop()
+    start = loop.time()
+    row = (await marketdata.option_quotes(fake, "MES", "20261211", [7175], "C", wait=5.0))["quotes"][0]
+    assert loop.time() - start < 1.0 and row["greeks_source"] == "tws" and (row["bid_iv"], row["ask_iv"]) == (None, None)
+
+
+async def test_option_quotes_reports_delayed_data(fake: FakeIB) -> None:
+    fake.option_ticks["MS2E 20261211 C7175"] = option_tick(50.0, 52.5, 61.75, MODEL_GREEKS, kind=3)
+    row = (await marketdata.option_quotes(fake, "MES", "20261211", [7175], "C"))["quotes"][0]
+    assert row["data"] == "delayed"
+
+
+async def test_streaming_cancels_when_the_block_raises(fake: FakeIB) -> None:
+    (mes,) = [d.contract for d in (await marketdata.contracts.resolve_options(fake, "MES", "20261211", [7175], "C")).found]
+    with pytest.raises(RuntimeError), marketdata.streaming(fake, [mes]):
+        raise RuntimeError("boom")
+    assert fake.cancelled == ["MS2E 20261211 C7175"] and fake.open_lines == []
+
+
+async def test_streaming_shares_a_line_between_overlapping_calls(fake: FakeIB) -> None:
+    # Two calls at once on one contract (the future under two expiries): ib_async gives both the same Ticker,
+    # so the line is cancelled only when the last of them is done.
+    (mes,) = [d.contract for d in (await marketdata.contracts.resolve_options(fake, "MES", "20261211", [7175], "C")).found]
+    with marketdata.streaming(fake, [mes]) as outer:
+        with marketdata.streaming(fake, [mes]) as inner:
+            assert inner[0] is outer[0] and fake.streams == ["MS2E 20261211 C7175"]
+        assert fake.cancelled == [] and fake.open_lines == ["MS2E 20261211 C7175"]
+    assert fake.cancelled == ["MS2E 20261211 C7175"] and marketdata._lines == {}
+
+
+async def test_streaming_survives_a_dropped_session(fake: FakeIB, monkeypatch: pytest.MonkeyPatch) -> None:
+    def gone(_contract: Contract) -> bool:
+        raise ConnectionError("Not connected")
+
+    (mes,) = [d.contract for d in (await marketdata.contracts.resolve_options(fake, "MES", "20261211", [7175], "C")).found]
+    monkeypatch.setattr(fake, "cancelMktData", gone)
+    with marketdata.streaming(fake, [mes]):
+        pass
+    assert marketdata._lines == {}
+
+
+def test_model_greeks_keep_a_theta_of_minus_one_and_need_all_four() -> None:
+    whole = OptionComputation(tickAttrib=0, impliedVol=0.2, delta=0.5, optPrice=10.0, gamma=0.01, vega=1.0, theta=-1.0, undPrice=100.0)
+    out = marketdata.model_greeks(Ticker(modelGreeks=whole))
+    assert out == {"iv": 0.2, "delta": 0.5, "gamma": 0.01, "theta": -1.0, "vega": 1.0, "model_price": 10.0, "underlying_price": 100.0}
+    partial = OptionComputation(tickAttrib=0, impliedVol=0.2, delta=0.5, optPrice=10.0, gamma=None, vega=1.0, theta=-1.0, undPrice=100.0)
+    assert marketdata.model_greeks(Ticker(modelGreeks=partial)) is None and marketdata.model_greeks(Ticker()) is None

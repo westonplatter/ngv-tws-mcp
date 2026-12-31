@@ -12,6 +12,7 @@ anonymize it before it goes into a file in this repository.
     uv run python scripts/probe.py raw options [SYMBOL ...]
     uv run python scripts/probe.py raw chain [SYMBOL ...]
     uv run python scripts/probe.py raw ids [SYMBOL ...]
+    uv run python scripts/probe.py raw quotes [SYMBOL ...]
 
 `raw` shows what TWS itself returns before a tool is written. It prints no conIds
 and replaces account ids, so its output can be pasted to whoever is writing the tool.
@@ -578,6 +579,143 @@ async def raw_ids(ib: Any, errors: list[tuple[int, str]], symbols: list[str]) ->
         show()
 
 
+QUOTE_POLL = 0.05
+QUOTE_MARKS = (0.5, 1.0, 2.0, 3.0, 4.0, 6.0, 8.0, 10.0)
+SNAPSHOT_WATCH = 8.0
+
+
+async def watch_quotes(tickers: list[Any], wait: float) -> tuple[dict[int, float], dict[int, float], float]:
+    """Poll tickers until each has model Greeks or wait passes: seconds to the first price and to model Greeks, per index."""
+    priced: dict[int, float] = {}
+    greeked: dict[int, float] = {}
+    start = time.perf_counter()
+    while len(greeked) < len(tickers) and time.perf_counter() - start < wait:
+        await asyncio.sleep(QUOTE_POLL)
+        now = time.perf_counter() - start
+        for i, t in enumerate(tickers):
+            if i not in priced and any(marketdata.clean(getattr(t, name)) is not None for name in ("bid", "ask", "last", "close")):
+                priced[i] = now
+            if i not in greeked and t.modelGreeks is not None:
+                greeked[i] = now
+    return priced, greeked, time.perf_counter() - start
+
+
+def show_watch(label: str, tickers: list[Any], watched: tuple[dict[int, float], dict[int, float], float]) -> None:
+    """One line per kind of tick: how many lines had it by each mark, and what the lines hold at the end."""
+    priced, greeked, secs = watched
+    total = len(tickers)
+    two_sided = sum(marketdata.clean(t.bid) is not None and marketdata.clean(t.ask) is not None for t in tickers)
+    others = sum(t.modelGreeks is None and any(getattr(t, n) is not None for n in ("bidGreeks", "askGreeks", "lastGreeks")) for t in tickers)
+    show(f"  {label}: {total} line(s), stopped at {secs:.2f}s, data types {sorted({str(t.marketDataType) for t in tickers})}")
+    for name, times in (("first price", priced), ("model Greeks", greeked)):
+        show(f"    {name} by " + " ".join(f"{mark:g}s:{sum(t <= mark for t in times.values())}" for mark in QUOTE_MARKS) + f" of {total}")
+    show(f"    at the end: bid and ask on {two_sided}, model Greeks on {len(greeked)}, bid/ask/last Greeks without model Greeks on {others}")
+
+
+async def stream_watch(ib: Any, wanted: list[Contract], wait: float) -> list[Any]:
+    """Open one streaming line per contract, watch, report, and cancel every line."""
+    tickers = [ib.reqMktData(c, "", False, False) for c in wanted]
+    try:
+        watched = await watch_quotes(tickers, wait)
+    finally:
+        for c in wanted:
+            ib.cancelMktData(c)
+    show_watch(f"stream of {len(wanted)}", tickers, watched)
+    return tickers
+
+
+async def snapshot_watch(ib: Any, wanted: list[Contract], label: str) -> None:
+    """A snapshot request read as it fills, not waited to its end. TWS keeps it pending for about 11 s; it cannot be cancelled by contract."""
+    tickers = [ib.reqMktData(c, "", True, False) for c in wanted]
+    show_watch(label, tickers, await watch_quotes(tickers, SNAPSHOT_WATCH))
+
+
+async def quote_target(ib: Any, root: str) -> tuple[Contract, int, Any, str] | None:
+    """The underlying (of the first three futures months, the first with a chain), its price magnifier, and a chain and expiry to quote."""
+    if contracts.detect_sec_type(root) == "FUT":
+        months = await contracts.futures_details(ib, root)
+        candidates = ([d for d in months if d.contract.tradingClass == root] or months)[:3]
+    else:
+        candidates = [await contracts.resolve_underlying(ib, root)]
+    for d in candidates:
+        picked = pick_expiry(await contracts._option_chains_on(ib, d.contract), date.today())
+        if picked:
+            return d.contract, int(d.priceMagnifier or 1), picked[0], picked[1]
+    return None
+
+
+async def qualified(ib: Any, errors: list[tuple[int, str]], label: str, wanted: list[Contract]) -> list[Contract]:
+    answers, secs, late = await timed(ib.qualifyContractsAsync(*wanted), RAW_WAIT)
+    good = [c for c in answers or [] if isinstance(c, Contract) and c.conId]
+    show(
+        f"  qualify {label}: {'no reply' if late else f'{len(good)} of {len(wanted)}'} in {secs:.2f}s, answers {sorted({type(a).__name__ for a in answers or []})}"
+    )
+    flush_errors(errors)
+    return good
+
+
+async def raw_quotes(ib: Any, errors: list[tuple[int, str]], symbols: list[str]) -> None:
+    """Issue 16: when prices and model Greeks land on a stream of 40 and of 4 options, and what a pending snapshot does to the next request.
+
+    Also how qualifying answers a strike with no contract, and the units of a magnified root's option. Each test
+    after the stream of 40 uses strikes of its own, because a pending snapshot starves later requests on its contract.
+    """
+    for symbol in symbols:
+        root = contracts.normalize_symbol(symbol)
+        target = await quote_target(ib, root)
+        if target is None:
+            show(f"{root}: no option chain on the first three underlyings")
+            continue
+        line = ib.reqMktData(target[0], "", False, False)  # the underlying on a stream, beside the options
+        try:
+            await quote_tests(ib, errors, line, *target)
+        finally:
+            ib.cancelMktData(target[0])
+        show()
+
+
+async def quote_tests(ib: Any, errors: list[tuple[int, str]], line: Any, under: Contract, magnifier: int, chain: Any, expiry: str) -> None:  # noqa: PLR0913
+    price, data = await underlying_price(ib, under)
+    strikes = sorted(chain.strikes)
+    centre = min(range(len(strikes)), key=lambda i: abs(strikes[i] - price)) if price is not None else len(strikes) // 2
+    show(f"{_name(under)}: price {price} ({data}), priceMagnifier {magnifier}, quoting {chain.tradingClass} {expiry} mult {chain.multiplier}")
+
+    def options(first: int, count: int) -> list[Contract]:
+        ks = strikes[max(centre + first, 0) : max(centre + first, 0) + count]
+        return [contracts.option_for(under, expiry, k, right, chain.exchange, chain.tradingClass) for k in ks for right in ("C", "P")]
+
+    forty = await qualified(ib, errors, "40", options(-10, 20))
+    await qualified(
+        ib, errors, "a strike with no contract", [contracts.option_for(under, expiry, strikes[centre] + 0.0123, "C", chain.exchange, chain.tradingClass)]
+    )
+    if not forty:
+        return
+    show(f"  chain strike {strikes[max(centre - 10, 0)]} came back as contract strike {forty[0].strike}")
+    tickers = await stream_watch(ib, forty, STREAM_WAIT)
+    greeks = [t.modelGreeks for t in tickers if t.modelGreeks is not None]
+    quote = marketdata.ticker_to_dict(line)
+    show(
+        f"    undPrice values {sorted({round(g.undPrice, 4) for g in greeks if g.undPrice is not None})[:3]}, optPrice e.g. {greeks[0].optPrice if greeks else None}"
+    )
+    show(f"    underlying on its own stream: bid {quote['bid']} ask {quote['ask']} last {quote['last']} close {quote['close']} ({quote['data']})")
+    flush_errors(errors)
+
+    again = await qualified(ib, errors, "4 for a repeat stream", options(11, 2))
+    await stream_watch(ib, again, STREAM_WAIT)
+    await stream_watch(ib, again, STREAM_WAIT)
+    twice = await qualified(ib, errors, "4 for two snapshots", options(13, 2))
+    await snapshot_watch(ib, twice, "snapshot, read as it fills")
+    await snapshot_watch(ib, twice, "snapshot again at once")
+    mixed = await qualified(ib, errors, "4 for a snapshot then a stream", options(15, 2))
+    await snapshot_watch(ib, mixed, "snapshot, read as it fills")
+    await stream_watch(ib, mixed, SNAPSHOT_WATCH)
+    flush_errors(errors)
+
+
+def _name(contract: Contract) -> str:
+    return contract.localSymbol or contract.symbol
+
+
 RAW = {
     "balances": raw_balances,
     "history": raw_history,
@@ -586,6 +724,7 @@ RAW = {
     "options": raw_options,
     "chain": raw_chain,
     "ids": raw_ids,
+    "quotes": raw_quotes,
 }
 
 

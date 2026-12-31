@@ -64,13 +64,19 @@ rows marked Compared have been read and compared; treat the rest as leads.
 | `get_connection_status` | None seen                                          | Ours alone            |
 | `get_price_history`     | `get_price_history`                                | Built, not compared   |
 | `get_option_chain`      | `get_option_parameters` plus `get_option_data`     | Compared              |
-| `get_option_quotes`     | `get_price_snapshot` on option contracts           | Not built; ask Weston |
+| `get_option_quotes`     | `get_price_snapshot` on option contracts           | Built; no output seen |
 | `get_account_positions` | `get_account_positions`                            | Not built             |
 | `get_portfolio_risk`    | None seen; `get_pa_allocation` is about allocation | Probably ours alone   |
 
 IBKR's `get_option_data` returns contract structure only, with no prices or
 Greeks. Option prices come from its `get_price_snapshot`, given the option
 contracts `get_option_data` lists.
+
+`get_option_quotes` returns the Greeks flat, under names the positions and
+risk tools share. From IBKR's: `implied_vol` is `iv`; `option_greeks.delta`,
+`.gamma`, `.theta` and `.vega` keep their names; `option_greeks.option_price`
+is `model_price`; `option_midpoint_iv` is not available from TWS. `bid_iv`
+and `ask_iv` are TWS's own and have no IBKR counterpart.
 
 ## 2. Call IBKR's tool
 
@@ -89,6 +95,14 @@ you will test locally (MES, CL, AAPL).
   For balances the order mattered: a `BASE` row comes first.
 - **Vary the input when the shape might change.** A future against a stock,
   one result against many, a bad symbol.
+
+- **Keep its price tools away from a running TWS probe.** IBKR serves a
+  user's market data to one session at a time. On 2026-12-31 paper TWS sent
+  no ticks and no error for 16 minutes; the confirmed cause was a live
+  session opened elsewhere, and two connector `get_price_snapshot` calls at
+  the same minute are not ruled out. Call the connector's price tools only
+  when no probe or other session depends on TWS market data, and check TWS
+  afterwards. See [tws-findings.md](tws-findings.md).
 
 Nothing the connector returns goes into a file. Write down names and shapes
 only.

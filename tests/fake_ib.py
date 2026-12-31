@@ -6,7 +6,7 @@ from datetime import UTC, date, datetime, timedelta
 from typing import Any
 
 from ib_async import AccountValue, BarData, BarDataList, Contract, ContractDetails, Ticker
-from ib_async.objects import OptionChain
+from ib_async.objects import OptionChain, OptionComputation
 
 ACCOUNT = "U1234567"
 
@@ -78,6 +78,8 @@ ONE_SIDED: dict[tuple[str, str, float], str] = {("MS2E", "20261211", 7200.0): "C
 # Option conIds are handed out at run time, one per (class, expiry, strike, right), continuing the anonymized
 # series 100 past its first value; no literal beyond the scanner's allowlist is needed.
 OPTION_IDS: dict[tuple[str, str, float, str], int] = {}
+# Every option's details by conId, as handed out, so a contract-details request that gives only a conId can answer.
+OPTIONS_BY_ID: dict[int, ContractDetails] = {}
 
 
 def option_con_id(tc: str, expiry: str, strike: float, right: str) -> int:
@@ -88,24 +90,30 @@ def _underlying(con_id: int) -> ContractDetails | None:
     return next((d for rows in CONTRACT_DETAILS.values() for d in rows if d.contract and d.contract.conId == con_id), None)
 
 
+# An option's last trade time and time zone, by exchange, as paper TWS sent them (2026-12-19 and 2026-12-31): MES and
+# ES 15:00 US/Central, CL 14:30 US/Eastern, AAPL 16:15 US/Eastern. CBOT was not looked at, so ZC carries none here.
+EXPIRY_TIMES: dict[str, tuple[str, str]] = {"CME": ("15:00:00", "US/Central"), "NYMEX": ("14:30:00", "US/Eastern"), "SMART": ("16:15:00", "US/Eastern")}
+
+
 def option_details(wanted: Contract) -> list[ContractDetails]:
-    """The option contracts at one (class, expiry, strike), from the chains above."""
+    """The option contracts at one (expiry, strike), from the chains above; of every class listing it when none is named."""
     tc, expiry, strike = wanted.tradingClass, wanted.lastTradeDateOrContractMonth, wanted.strike
+    found: list[ContractDetails] = []
     for chains in CHAINS.values():
         for ch in chains:
-            if ch.tradingClass != tc or ch.exchange != wanted.exchange or expiry not in ch.expirations:
+            if tc not in ("", ch.tradingClass) or ch.exchange != wanted.exchange or expiry not in ch.expirations:
                 continue
-            if strike not in ch.strikes or strike not in REAL_STRIKES.get((tc, expiry), {strike}):
-                return []
+            if strike not in ch.strikes or strike not in REAL_STRIKES.get((ch.tradingClass, expiry), {strike}):
+                continue
             under = _underlying(ch.underlyingConId)
-            rights = ONE_SIDED.get((tc, expiry, strike), "CP")
-            return [_option(wanted, ch.multiplier, right, under) for right in rights if wanted.right in ("", right)]
-    return []
+            rights = ONE_SIDED.get((ch.tradingClass, expiry, strike), "CP")
+            found += [_option(wanted, ch.multiplier, right, under, tc=ch.tradingClass) for right in rights if wanted.right in ("", right)]
+    return found
 
 
-def _option(wanted: Contract, mult: str, right: str, under: ContractDetails | None, tag: str = "") -> ContractDetails:
+def _option(wanted: Contract, mult: str, right: str, under: ContractDetails | None, tag: str = "", tc: str = "") -> ContractDetails:  # noqa: PLR0913 - one argument per thing that varies
     """One option's details. The strike is asked for in chain units and answered in IBKR's (divided by the magnifier)."""
-    tc, expiry = wanted.tradingClass, wanted.lastTradeDateOrContractMonth
+    tc, expiry = tc or wanted.tradingClass, wanted.lastTradeDateOrContractMonth
     magnifier = (under.priceMagnifier if under else 0) or 1
     c = Contract(
         secType=wanted.secType,
@@ -122,16 +130,30 @@ def _option(wanted: Contract, mult: str, right: str, under: ContractDetails | No
     )
     month = CONTRACT_MONTHS.get((tc, expiry), expiry[:6])
     uc = under.contract if under else None
-    return ContractDetails(
-        contract=c, contractMonth=month, underConId=uc.conId if uc else 0, underSymbol=uc.localSymbol if uc else "", priceMagnifier=magnifier if under else 0
+    at, zone = EXPIRY_TIMES.get(wanted.exchange, ("", ""))
+    details = ContractDetails(
+        contract=c,
+        contractMonth=month,
+        underConId=uc.conId if uc else 0,
+        underSymbol=uc.localSymbol if uc else "",
+        underSecType=uc.secType if uc else "",
+        priceMagnifier=magnifier if under else 0,
+        lastTradeTime=at,
+        timeZoneId=zone,
     )
+    OPTIONS_BY_ID[c.conId] = details
+    return details
 
 
 def extra_options(wanted: Contract, extras: list[tuple[str, str]]) -> list[ContractDetails]:
     """More contracts at one (class, expiry, strike), one per (right, multiplier): an adjusted option, or a duplicate."""
-    chain = next((ch for chains in CHAINS.values() for ch in chains if ch.tradingClass == wanted.tradingClass), None)
+    listed = (ch for chains in CHAINS.values() for ch in chains if wanted.tradingClass in ("", ch.tradingClass))
+    chain = next(
+        (ch for ch in listed if wanted.tradingClass or (ch.exchange == wanted.exchange and wanted.lastTradeDateOrContractMonth in ch.expirations)), None
+    )
     under = _underlying(chain.underlyingConId) if chain else None
-    return [_option(wanted, mult, right, under, tag=f"x{mult}") for right, mult in extras if wanted.right in ("", right)]
+    tc = chain.tradingClass if chain else ""
+    return [_option(wanted, mult, right, under, tag=f"x{mult}", tc=tc) for right, mult in extras if wanted.right in ("", right)]
 
 
 def _fut(  # noqa: PLR0913 - one argument per contract field
@@ -246,6 +268,9 @@ class FakeIB:
         self.silent_chains: set[int] = set()  # underlying conIds whose chain request never answers
         self.silent_option_classes: set[str] = set()  # option trading classes whose contract details never answer
         self.option_requests: list[Contract] = []  # every option contract-details request, in order
+        self.id_requests: list[int] = []  # every contract-details request that gave only a conId, in order
+        self.silent_ids: set[int] = set()  # conIds whose contract details never answer
+        self.id_refusals: dict[int, int] = {}  # conId -> error code TWS refuses with
         self.option_refusals: dict[tuple[str, str, float], int] = {}  # (class, expiry, chain strike) -> error code TWS refuses with
         self.option_extras: dict[tuple[str, str, float], list[tuple[str, str]]] = {}  # more contracts there: (right, multiplier)
         self.option_noise: list[tuple[int, int]] = []  # (reqId, code) errors for other requests, sent before each option answer
@@ -260,6 +285,14 @@ class FakeIB:
         self.history: dict[tuple[str, str], list[BarData]] = {}  # overrides HISTORY per (local symbol or symbol, what)
         self.refusals = dict(HISTORY_REFUSALS)  # (local symbol or symbol, what) -> (code, message, contract attached)
         self.history_noise: list[tuple[int, int, str, Contract | None]] = []  # errors for other requests, sent before each answer
+        self.option_ticks: dict[str, Ticker] = {}  # what a stream sends for an option, by local symbol; OPTION_TICK otherwise
+        self.price_delay = 0.0  # seconds before a stream's prices land
+        self.greeks_delay: float | None = 0.0  # seconds before its model Greeks land; None for never
+        self.silent_streams: set[str] = set()  # local symbols whose stream never sends a tick
+        self.slow_streams: dict[str, float] = {}  # local symbol -> extra seconds before its stream's first tick
+        self.streams: list[str] = []  # every streaming line opened, by local symbol, in order
+        self.cancelled: list[str] = []  # every streaming line cancelled, by local symbol, in order
+        self._live: dict[int, Ticker] = {}  # like ib_async: the streams on one contract share one Ticker
 
     async def connectAsync(self, host: str, port: int, **kwargs: Any) -> "FakeIB":
         self.connect_args = {"host": host, "port": port, **kwargs}
@@ -316,6 +349,39 @@ class FakeIB:
             await asyncio.Event().wait()
         return [TICKERS.get(c.localSymbol or c.symbol, Ticker(contract=c)) for c in wanted]
 
+    def reqMktData(self, contract: Contract, genericTickList: str = "", snapshot: bool = False, regulatorySnapshot: bool = False) -> Ticker:
+        """A streaming line that fills in after a delay, as on paper TWS (2026-12-31): prices first, model Greeks later or never."""
+        assert not snapshot, "the server takes option quotes from a stream"  # noqa: S101  # nosec B101
+        if contract.conId in self._live:  # like ib_async: a second request for a live stream gets the same Ticker
+            return self._live[contract.conId]
+        name = contract.localSymbol or contract.symbol
+        self.streams.append(name)
+        ticker = self._live[contract.conId] = Ticker(contract=contract)
+        source = self.option_ticks.get(name) or TICKERS.get(name) or (OPTION_TICK if contract.secType in ("FOP", "OPT") else Ticker())
+        if name not in self.silent_streams:
+            loop = asyncio.get_running_loop()
+            delay = self.price_delay + self.slow_streams.get(name, 0.0)
+            loop.call_later(delay, self._fill, contract.conId, ticker, source, ("bid", "ask", "last", "close", "volume", "marketDataType", "time"))
+            if self.greeks_delay is not None:
+                loop.call_later(delay + self.greeks_delay, self._fill, contract.conId, ticker, source, ("modelGreeks", "bidGreeks", "askGreeks"))
+        return ticker
+
+    def _fill(self, con_id: int, ticker: Ticker, source: Ticker, names: tuple[str, ...]) -> None:
+        if self._live.get(con_id) is ticker:  # a cancelled line gets no more ticks
+            for name in names:
+                setattr(ticker, name, getattr(source, name))
+
+    def cancelMktData(self, contract: Contract) -> bool:
+        if self._live.pop(contract.conId, None) is None:
+            return False
+        self.cancelled.append(contract.localSymbol or contract.symbol)
+        return True
+
+    @property
+    def open_lines(self) -> list[str]:
+        """The streaming lines still open, by local symbol."""
+        return [t.contract.localSymbol or t.contract.symbol for t in self._live.values() if t.contract]
+
     async def reqHistoricalDataAsync(
         self,
         contract: Contract,
@@ -356,6 +422,8 @@ class FakeIB:
 
     async def _contract_details(self, req_id: int, contract: Contract) -> list[ContractDetails]:
         await self._maybe_hang("reqContractDetailsAsync")
+        if contract.conId and not contract.symbol:
+            return await self._details_by_id(req_id, contract)
         if contract.secType not in ("FOP", "OPT"):
             self.requests.append(contract)
             return list(CONTRACT_DETAILS.get((contract.secType, contract.symbol, contract.exchange), []))
@@ -372,6 +440,19 @@ class FakeIB:
         if not found:
             self.errorEvent.emit(req_id, 200, "No security definition has been found for the request", contract)
         return found
+
+    async def _details_by_id(self, req_id: int, contract: Contract) -> list[ContractDetails]:
+        """By conId alone, as paper TWS answers it (2026-12-31): that one contract, or error 200."""
+        self.id_requests.append(contract.conId)
+        if contract.conId in self.silent_ids:
+            await asyncio.Event().wait()
+        if contract.conId in self.id_refusals:
+            self.errorEvent.emit(req_id, self.id_refusals[contract.conId], "refused", contract)
+            return []
+        one = OPTIONS_BY_ID.get(contract.conId) or _underlying(contract.conId)
+        if one is None:
+            self.errorEvent.emit(req_id, 200, "No security definition has been found for the request", contract)
+        return [one] if one else []
 
     async def reqSecDefOptParamsAsync(self, symbol: str, exchange: str, sec_type: str, con_id: int) -> list[OptionChain]:
         await self._maybe_hang("reqSecDefOptParamsAsync")
@@ -420,6 +501,37 @@ TICKERS: dict[str, Ticker] = {
     "ZCH7": Ticker(close=441.5, marketDataType=1, time=_AT),  # cents, like the chain's strikes
     "ZCZ7": Ticker(close=452.0, marketDataType=1, time=_AT),
 }
+
+
+def option_tick(  # noqa: PLR0913 - one argument per tick field
+    bid: float | None,
+    ask: float | None,
+    close: float | None,
+    greeks: OptionComputation | None = None,
+    last: float | None = None,
+    kind: int = 1,
+    bid_iv: float | None = None,
+    ask_iv: float | None = None,
+) -> Ticker:
+    """One option's tick. bid_iv and ask_iv become bid and ask computations that carry only an implied volatility."""
+    sides = {
+        f"{side}Greeks": OptionComputation(
+            tickAttrib=0, impliedVol=iv, delta=None, optPrice=None, pvDividend=None, gamma=None, vega=None, theta=None, undPrice=None
+        )
+        for side, iv in (("bid", bid_iv), ("ask", ask_iv))
+        if iv is not None
+    }
+    return Ticker(bid=bid, ask=ask, last=last, close=close, modelGreeks=greeks, marketDataType=kind, time=_AT, **sides)
+
+
+# What a stream sent for a futures option in an open market on paper TWS (2026-12-31): a bid, an ask and a close, no
+# last, model Greeks carrying TWS's own underlying price, and bid and ask computations beside them. The numbers are made up.
+MODEL_GREEKS = OptionComputation(
+    tickAttrib=0, impliedVol=0.125, delta=0.52, optPrice=51.6, pvDividend=0.0, gamma=0.0032, vega=3.96, theta=-3.84, undPrice=7206.0
+)
+OPTION_TICK = option_tick(50.0, 52.5, 61.75, MODEL_GREEKS, bid_iv=0.121, ask_iv=0.129)
+# A stock option with the market closed, as AAPL's were: a close, bid and ask -1, and no model Greeks.
+CLOSED_TICK = option_tick(-1.0, -1.0, 5.3)
 
 
 def _av(tag: str, value: str, currency: str = "USD", account: str = ACCOUNT) -> AccountValue:

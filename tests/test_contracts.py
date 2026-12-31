@@ -634,3 +634,242 @@ async def test_option_chain_no_fan_out_below_the_floor(fake: FakeIB, monkeypatch
     assert fake.option_requests == []
     assert [c["strike"] for c in out["expirations"][0]["contracts"]] == ["345", "347.5", "350"]
     assert "TWS did not send every option contract for AAPL 20261211 within" in out["note"]
+
+
+# --- get_option_quotes: building and resolving the contracts ---
+
+
+def test_option_for_builds_a_futures_option_or_a_stock_option() -> None:
+    mes = fake_ib.CONTRACT_DETAILS[("FUT", "MES", "CME")][1].contract
+    aapl = fake_ib.CONTRACT_DETAILS[("STK", "AAPL", "SMART")][0].contract
+    assert mes is not None and aapl is not None
+    fop = contracts.option_for(mes, "20261211", 7200.0, "C", trading_class="MS2E")
+    assert (fop.secType, fop.symbol, fop.exchange, fop.strike, fop.right, fop.tradingClass) == ("FOP", "MES", "CME", 7200.0, "C", "MS2E")
+    assert fop.multiplier == ""  # never set here: TWS fills it in
+    opt = contracts.option_for(aapl, "20261218", 350.0)
+    assert (opt.secType, opt.exchange, opt.right, opt.tradingClass, opt.currency) == ("OPT", "SMART", "", "", "USD")
+
+
+@pytest.mark.parametrize(("text", "expiry"), [("20270115", "20270115"), ("2027-01-15", "20270115"), (" 20270115 ", "20270115")])
+def test_parse_expiry(text: str, expiry: str) -> None:
+    assert contracts.parse_expiry(text) == expiry
+
+
+@pytest.mark.parametrize("text", ["202701", "Jan27", "20271340", ""])
+def test_parse_expiry_bad_input_points_at_the_chain(text: str) -> None:
+    with pytest.raises(contracts.ContractError, match="get_option_chain"):
+        contracts.parse_expiry(text)
+
+
+def test_parse_strikes_takes_the_chains_strings_and_drops_repeats() -> None:
+    assert contracts.parse_strikes(["7225", 7200, 7225.0, "4.42"]) == [4.42, 7200.0, 7225.0]
+    assert contracts.parse_strikes("7200") == [7200.0]
+    for bad in ([], ["abc"], [0], [-5], [float("nan")], None):
+        with pytest.raises(contracts.ContractError, match="strike"):
+            contracts.parse_strikes(bad)
+
+
+def test_parse_right() -> None:
+    assert contracts.parse_right(None) == contracts.parse_right("both") == ("C", "P")
+    assert contracts.parse_right("c") == contracts.parse_right("Call") == ("C",)
+    assert contracts.parse_right("P") == ("P",)
+    with pytest.raises(contracts.ContractError, match="C, P or both"):
+        contracts.parse_right("X")
+
+
+def _rows(found: list[ContractDetails]) -> list[tuple[float, str]]:
+    return [(d.contract.strike, d.contract.right) for d in found if d.contract]
+
+
+def _unders(out: contracts.OptionSet) -> list[str]:
+    """The underlying each option settles into, by local symbol, one per option."""
+    return [out.underlyings[d.underConId].localSymbol for d in out.found]
+
+
+def _classes(out: contracts.OptionSet) -> list[str]:
+    return [d.contract.tradingClass for d in out.found if d.contract]
+
+
+async def test_resolve_options_orders_by_strike_calls_first(fake: FakeIB) -> None:
+    out = await contracts.resolve_options(fake, "MES", "20261211", ["7225", 7175])
+    assert _rows(out.found) == [(7175.0, "C"), (7175.0, "P"), (7225.0, "C"), (7225.0, "P")]
+    assert _unders(out) == ["MESZ6"] * 4 and out.skipped == []
+    assert [(c.strike, c.right, c.tradingClass) for c in fake.option_requests] == [(7175.0, "", ""), (7225.0, "", "")]  # one request per strike, both rights
+
+
+async def test_resolve_options_one_right_asks_for_that_right(fake: FakeIB) -> None:
+    out = await contracts.resolve_options(fake, "MES", "2026-12-11", [7175], "P")
+    assert _rows(out.found) == [(7175.0, "P")]
+    assert [c.right for c in fake.option_requests] == ["P"]
+
+
+async def test_resolve_options_skips_what_tws_does_not_list(fake: FakeIB) -> None:
+    # 7210 is not a strike; MS2E's 7200 has a call and no put (fake_ib.ONE_SIDED).
+    out = await contracts.resolve_options(fake, "MES", "20261211", [7175, 7200, 7210])
+    assert _rows(out.found) == [(7175.0, "C"), (7175.0, "P"), (7200.0, "C")]
+    assert [(row["strike"], row["right"]) for row in out.skipped] == [("7200", "P"), ("7210", "C"), ("7210", "P")]
+    assert all("no contract at that strike on that date" in row["reason"] for row in out.skipped)
+
+
+async def test_resolve_options_nothing_listed_is_a_readable_error(fake: FakeIB) -> None:
+    with pytest.raises(contracts.ContractError, match=r"lists no MES options expiring 20261212 at strike 7175, 7200\. Use get_option_chain"):
+        await contracts.resolve_options(fake, "MES", "20261212", [7175, 7200])
+    with pytest.raises(contracts.ContractError, match="lists no MES ZZ9 options expiring 20261211"):
+        await contracts.resolve_options(fake, "MES", "20261211", [7175], trading_class="zz9")
+
+
+async def test_resolve_options_too_many_contracts_is_refused_unsent(fake: FakeIB) -> None:
+    strikes = fake_ib._MES[:21]
+    with pytest.raises(contracts.ContractError, match="21 strikes of calls and puts is 42 contracts; one call quotes at most 40"):
+        await contracts.resolve_options(fake, "MES", "20261211", strikes)
+    assert fake.option_requests == [] and fake.requests == []
+    out = await contracts.resolve_options(fake, "MES", "20261211", strikes, "C")  # 21 of one right fit
+    assert len(out.found) == 21
+
+
+async def test_resolve_options_takes_the_chains_strike_for_a_magnified_root(fake: FakeIB) -> None:
+    # ZC: the chain tool returns 4.4; TWS must be asked 440 and answers with strike 4.4.
+    out = await contracts.resolve_options(fake, "ZC", "20270122", ["4.4"])
+    assert [c.strike for c in fake.option_requests] == [440.0]
+    assert _rows(out.found) == [(4.4, "C"), (4.4, "P")] and {d.priceMagnifier for d in out.found} == {100}
+    assert _unders(out) == ["ZCH7", "ZCH7"]
+    assert out.skipped == []
+
+
+async def test_resolve_options_returns_every_class_that_lists_the_date(fake: FakeIB) -> None:
+    # Dec 24 is listed by OCD on ZCZ7 and by OZC on ZCH7; Jan 14 by CL's LO on CLG7 and XL2 on CLH7.
+    out = await contracts.resolve_options(fake, "ZC", "20261224", [4.4])
+    assert _classes(out) == ["OCD", "OCD", "OZC", "OZC"] and _unders(out) == ["ZCZ7", "ZCZ7", "ZCH7", "ZCH7"]
+    out = await contracts.resolve_options(fake, "CL", "20270114", [57.5, 57])
+    assert _classes(out) == ["LO"] * 4 + ["XL2"] * 4  # by class, then strike, calls before puts
+    assert _rows(out.found) == [(57.0, "C"), (57.0, "P"), (57.5, "C"), (57.5, "P")] * 2
+    assert _unders(out) == ["CLG7"] * 4 + ["CLH7"] * 4 and out.skipped == []
+    out = await contracts.resolve_options(fake, "CL", "20270114", [57], trading_class="lo")
+    assert _classes(out) == ["LO", "LO"] and _unders(out) == ["CLG7", "CLG7"]
+
+
+async def test_resolve_options_counts_every_class_against_the_cap(fake: FakeIB) -> None:
+    strikes = fake_ib._CL[:11]  # 22 contracts in one class, 44 across LO and XL2
+    with pytest.raises(
+        contracts.ContractError, match=r"That is 44 contracts across the option classes LO, XL2; one call quotes at most 40\. Pass trading_class"
+    ):
+        await contracts.resolve_options(fake, "CL", "20270114", strikes)
+    out = await contracts.resolve_options(fake, "CL", "20270114", strikes, trading_class="XL2")
+    assert len(out.found) == 22
+
+
+async def test_resolve_options_month_keeps_the_options_on_that_future(fake: FakeIB) -> None:
+    out = await contracts.resolve_options(fake, "CL", "20270114", [57], month="H7")
+    assert _classes(out) == ["XL2", "XL2"] and _unders(out) == ["CLH7", "CLH7"]
+    with pytest.raises(contracts.ContractError, match="lists no CL LO options expiring 20270114 that settle into CLH7 at strike 57"):
+        await contracts.resolve_options(fake, "CL", "20270114", [57], month="H7", trading_class="LO")
+
+
+async def test_resolve_options_stock(fake: FakeIB) -> None:
+    # AAPL's Dec 11 has whole fives only (fake_ib.REAL_STRIKES).
+    out = await contracts.resolve_options(fake, "AAPL", "20261211", [350, 352.5], "C")
+    assert _rows(out.found) == [(350.0, "C")] and out.found[0].contract is not None and out.found[0].contract.secType == "OPT"
+    assert [c.secType for c in out.underlyings.values()] == ["STK"] and _unders(out) == ["AAPL"]
+    assert out.skipped == [{"strike": "352.5", "right": "C", "reason": "TWS lists no contract at that strike on that date."}]
+
+
+async def test_resolve_options_all_strikes_late_is_a_readable_error(fake: FakeIB) -> None:
+    fake.silent_option_classes.add("MS2E")
+    with pytest.raises(contracts.ContractError, match=r"TWS did not send the MES MS2E options expiring 20261211 within 0\.3 seconds\. Try again"):
+        await contracts.resolve_options(fake, "MES", "20261211", [7175], trading_class="MS2E", seconds=0.3)
+
+
+async def test_resolve_options_a_refused_strike_is_skipped_with_its_code(fake: FakeIB) -> None:
+    fake.option_refusals[("", "20261211", 7200.0)] = 321
+    out = await contracts.resolve_options(fake, "MES", "20261211", [7175, 7200])
+    assert _rows(out.found) == [(7175.0, "C"), (7175.0, "P")]
+    assert [row["right"] for row in out.skipped] == ["C", "P"] and all("error 321" in row["reason"] for row in out.skipped)
+    fake.option_refusals[("", "20261211", 7175.0)] = 321
+    with pytest.raises(contracts.ContractError, match=r"TWS refused the requests for MES options expiring 20261211 \(error 321\)"):
+        await contracts.resolve_options(fake, "MES", "20261211", [7175, 7200])
+
+
+async def test_resolve_options_several_contracts_in_one_class_are_not_guessed(fake: FakeIB) -> None:
+    fake.option_extras[("", "20261218", 350.0)] = [("C", "50")]  # an adjusted call beside the standard one, in class AAPL
+    out = await contracts.resolve_options(fake, "AAPL", "20261218", [350])
+    assert _rows(out.found) == [(350.0, "P")]
+    assert out.skipped == [
+        {"strike": "350", "right": "C", "reason": "TWS lists several contracts at that strike and date in class AAPL; none is chosen for you."}
+    ]
+
+
+async def _ids(fake: FakeIB, *asks: tuple[str, str, float, str]) -> list[int]:
+    """Contract ids as get_option_chain would hand them out, one per (symbol, expiry, strike, right)."""
+    ids = []
+    for sym, expiry, strike, right in asks:
+        out = await contracts.resolve_options(fake, sym, expiry, [strike], right)
+        ids.append(out.found[0].contract.conId)  # type: ignore[union-attr]
+    fake.option_requests.clear()
+    return ids
+
+
+async def test_resolve_option_ids_keeps_the_order_and_mixes_underlyings(fake: FakeIB) -> None:
+    ids = await _ids(fake, ("AAPL", "20261211", 350, "C"), ("MES", "20261211", 7175, "P"), ("ZC", "20270122", 4.4, "C"))
+    out = await contracts.resolve_option_ids(fake, [*ids, ids[0], str(ids[1])])  # repeats are asked once
+    assert [d.contract.conId for d in out.found if d.contract] == ids and out.skipped == []
+    assert [d.contract.secType for d in out.found if d.contract] == ["OPT", "FOP", "FOP"]
+    assert _unders(out) == ["AAPL", "MESZ6", "ZCH7"] and [d.priceMagnifier for d in out.found] == [1, 1, 100]
+    assert fake.id_requests[:3] == ids and len(fake.id_requests) == 6 and fake.option_requests == []  # three options, then three underlyings
+
+
+async def test_resolve_option_ids_refuses_an_id_that_is_not_an_option(fake: FakeIB) -> None:
+    future = fake_ib.CONTRACT_DETAILS[("FUT", "MES", "CME")][0].contract
+    assert future is not None
+    (option,) = await _ids(fake, ("MES", "20261211", 7175, "C"))
+    with pytest.raises(contracts.ContractError, match=rf"Contract id {future.conId} is {future.localSymbol} \(FUT\), not an option\. Give option contract ids"):
+        await contracts.resolve_option_ids(fake, [option, future.conId])
+
+
+async def test_resolve_option_ids_skips_an_unknown_or_refused_id(fake: FakeIB) -> None:
+    good, refused = await _ids(fake, ("MES", "20261211", 7175, "C"), ("MES", "20261211", 7175, "P"))
+    fake.id_refusals[refused] = 321
+    out = await contracts.resolve_option_ids(fake, [7, good, refused])
+    assert [d.contract.conId for d in out.found if d.contract] == [good]
+    assert out.skipped == [
+        {"contract_id": 7, "reason": "TWS lists no contract with that id."},
+        {"contract_id": refused, "reason": "TWS refused the request for this contract id (error 321)."},
+    ]
+    with pytest.raises(contracts.ContractError, match="TWS lists no contract for any of those ids"):
+        await contracts.resolve_option_ids(fake, [7, 8])
+    with pytest.raises(contracts.ContractError, match=r"TWS refused the requests for those contract ids \(error 321\)"):
+        await contracts.resolve_option_ids(fake, [refused])
+
+
+async def test_resolve_option_ids_late_answers(fake: FakeIB) -> None:
+    good, late = await _ids(fake, ("MES", "20261211", 7175, "C"), ("MES", "20261211", 7175, "P"))
+    fake.silent_ids.add(late)
+    out = await contracts.resolve_option_ids(fake, [good, late], seconds=0.3)
+    assert out.skipped == [{"contract_id": late, "reason": "TWS did not answer for this contract id in time."}]
+    with pytest.raises(contracts.ContractError, match=r"TWS did not send the contracts for those ids within 0\.3 seconds"):
+        await contracts.resolve_option_ids(fake, [late], seconds=0.3)
+
+
+async def test_resolve_option_ids_without_the_underlying_still_resolves(fake: FakeIB) -> None:
+    (good,) = await _ids(fake, ("MES", "20261211", 7175, "C"))
+    under = fake_ib.OPTIONS_BY_ID[good].underConId
+    fake.silent_ids.add(under)
+    out = await contracts.resolve_option_ids(fake, [good], seconds=0.6)
+    assert len(out.found) == 1 and out.underlyings == {}
+
+
+def test_parse_contract_ids() -> None:
+    assert contracts.parse_contract_ids(["12", 7, 12]) == [12, 7]
+    for bad in ([], ["abc"], [0], [-5], None):
+        with pytest.raises(contracts.ContractError, match="contract id"):
+            contracts.parse_contract_ids(bad)
+    with pytest.raises(contracts.ContractError, match="41 contract ids were given; one call quotes at most 40"):
+        contracts.parse_contract_ids(range(1, 42))
+
+
+def test_option_expiry_uses_the_contracts_own_time_and_zone() -> None:
+    c = Contract(secType="FOP", lastTradeDateOrContractMonth="20270106")
+    when, exact = contracts.option_expiry(ContractDetails(contract=c, lastTradeTime="15:00:00", timeZoneId="US/Central"))
+    assert exact and when.isoformat() == "2027-01-06T15:00:00-06:00"
+    for at, zone in (("", ""), ("15:00:00", ""), ("15:00:00", "Mars/Olympus"), ("soon", "US/Central")):
+        when, exact = contracts.option_expiry(ContractDetails(contract=c, lastTradeTime=at, timeZoneId=zone))
+        assert not exact and when.isoformat() == "2027-01-06T16:00:00-05:00"  # 16:00 New York, an assumption
