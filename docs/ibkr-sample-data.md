@@ -134,8 +134,8 @@ shape: symbols, exchanges, sec types, realistic prices/quantities.
 - `scripts/data/` is gitignored for ad-hoc real CSVs — never commit them.
 - Before `git add`, scan staged additions for real-looking IDs (10-digit txn IDs,
   `U`-prefixed accounts, hex exec IDs): `uv run python scripts/ibkr_sensitive_data_check.py`.
-  Run it with `--help` for its flags. It also runs as a trunk pre-commit hook
-  (`.trunk/trunk.yaml`); opt in once per clone with `trunk git-hooks sync`.
+  Run it with `--help` for its flags. It also runs as a git pre-commit hook
+  (`.githooks/pre-commit`); opt in once per clone with `task hooks`.
 
 ## Account References in Committed Content
 

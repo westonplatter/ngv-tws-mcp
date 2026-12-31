@@ -550,12 +550,12 @@ async def raw_ids(ib: Any, errors: list[tuple[int, str]], symbols: list[str]) ->
         show(f"{root} ({'FOP' if fut else 'OPT'}): {len(pairs)} nearest listings {[f'{tc} {e}' for e, tc, _ in pairs]}")
 
         def whole(e: str, tc: str, ch: Any) -> Contract:
-            return kind(root, e, exchange=ch.exchange, currency="USD", tradingClass=tc)
+            return kind(root, e, exchange=ch.exchange, currency="USD", tradingClass=tc)  # noqa: B023 — only called within this iteration
 
         def window(e: str, tc: str, ch: Any) -> list[Contract]:
             ks = sorted(ch.strikes)
             mid = len(ks) // 2  # the probe centres on the middle strike: no price is needed to time the requests
-            return [kind(root, e, k, "", ch.exchange, currency="USD", tradingClass=tc) for k in ks[max(mid - 10, 0) : mid + 11]]
+            return [kind(root, e, k, "", ch.exchange, currency="USD", tradingClass=tc) for k in ks[max(mid - 10, 0) : mid + 11]]  # noqa: B023 — only called within this iteration
 
         try:
             for label, wanted, together in (

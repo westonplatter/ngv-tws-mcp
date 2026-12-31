@@ -1,0 +1,14 @@
+#!/bin/sh
+set -e
+
+# Pure stdlib and always first, so real IBKR identifiers are blocked even
+# without mise, uv or a synced virtualenv.
+python3 scripts/ibkr_sensitive_data_check.py --quiet
+
+git diff --cached --check
+
+if command -v mise >/dev/null 2>&1; then
+  mise exec -- task lint
+else
+  echo "warning: mise is not on PATH, skipping 'task lint' (CI still enforces it)" >&2
+fi

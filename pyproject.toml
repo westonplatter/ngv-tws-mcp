@@ -52,8 +52,13 @@ select = [
   "PLR0915", # too-many-statements
   "PLC0415", # import-outside-top-level: imports go at the top unless a comment explains why
   "I",       # isort: sorted, grouped import blocks
-  "F401",    # unused-import
+  "B",       # flake8-bugbear
+  "D3",      # pydocstyle quotes
+  "E",       # pycodestyle errors
+  "F",       # pyflakes
 ]
+# Line length is the formatter's job.
+ignore = ["E501"]
 
 [tool.ruff.lint.mccabe]
 max-complexity = 10

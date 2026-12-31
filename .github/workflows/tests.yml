@@ -58,3 +58,28 @@ jobs:
 
       - name: Ruff format
         run: uv run ruff format --check src tests scripts
+
+  lint-all:
+    name: Run all linters and security scans
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+
+    steps:
+      # trufflehog scans the full history.
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+
+      - name: Install tools
+        uses: jdx/mise-action@7e2b3c3d1450331892809a84e22e30e3f52c1e92 # v5.5.0
+        with:
+          minimum_release_age: 14d
+
+      - name: Install dependencies
+        run: uv sync --locked
+
+      - name: Lint
+        run: task lint-all
+
+      - name: Security
+        run: task security

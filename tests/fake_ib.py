@@ -229,25 +229,6 @@ class FakeClient:
         self.calls.append("exerciseOptions")
 
 
-class FakeEvent:
-    """Just enough of an ib_async event: += and -= a handler, and emit."""
-
-    def __init__(self) -> None:
-        self.handlers: list[Callable[..., None]] = []
-
-    def __iadd__(self, handler: Callable[..., None]) -> "FakeEvent":
-        self.handlers.append(handler)
-        return self
-
-    def __isub__(self, handler: Callable[..., None]) -> "FakeEvent":
-        self.handlers.remove(handler)
-        return self
-
-    def emit(self, *args: Any) -> None:
-        for handler in list(self.handlers):
-            handler(*args)
-
-
 class FakeIB:
     """Minimal IB double. Extend with canned data as tools land."""
 

@@ -103,7 +103,7 @@ def history_duration(step: str, period: str | None, step_count: int | None, sess
     """
     if period is not None:
         return PERIODS[period][0]
-    assert step_count is not None
+    assert step_count is not None  # nosec B101 — narrows the type; check_history_request requires one of the two
     if step in LONG_STEPS:
         count, (unit, most, per_year) = step_count, LONG_STEPS[step]
     else:
@@ -225,7 +225,7 @@ async def price_history(  # noqa: PLR0913 - one argument per tool input
     if step_count is not None:
         bars = bars[-step_count:]
     elif len(bars) > MAX_BARS:
-        assert period is not None
+        assert period is not None  # nosec B101 — narrows the type; set whenever step_count is None
         bigger = larger_step(step, period, len(bars))
         hint = f"A step of {bigger} should fit; or use" if bigger else "Use"
         raise HistoryError(

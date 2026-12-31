@@ -1,0 +1,6 @@
+# Generated files
+uv.lock
+*.svg
+docs/specs/*.html
+CHANGELOG.md
+.release-please-manifest.json

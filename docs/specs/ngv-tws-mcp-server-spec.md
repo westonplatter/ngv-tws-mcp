@@ -16,13 +16,13 @@ A small Python MCP server runs on Weston's Mac, connects to the TWS desktop app 
 
 You name a symbol; the server works out what it is. A root in the futures table is treated as a future; anything else is a stock or ETF. Either can be forced with `sec_type`.
 
-| Instrument | IB type | Example input | How it resolves | Multiplier source |
-| --- | --- | --- | --- | --- |
-| Future | FUT | `MES`, `/CL`, `NQ Mar26` | Root to exchange table (CME, CBOT, NYMEX, COMEX), then all listed months from TWS, nearest unexpired by default | TWS contract details (MES 5, ES 50, NQ 20, MNQ 2, CL 1000, MCL 100) |
-| Futures option | FOP | `MES` + expiry + strike + C/P | Option chain asked for against the chosen future's conId on its exchange; trading class picks quarterly, weekly or daily series (for example ES vs E1A, CL vs LO) | TWS chain data |
-| Stock option | OPT | `AAPL` + expiry + strike + C/P | Underlying qualified on SMART; chain from SMART | 100, from TWS |
-| Stock or ETF | STK | `AAPL`, `SPY` | Qualified on SMART, USD | 1 |
-| Index (for reference quotes) | IND | `SPX`, `VIX` | Qualified on CBOE | n/a |
+| Instrument                   | IB type | Example input                  | How it resolves                                                                                                                                                   | Multiplier source                                                   |
+| ---------------------------- | ------- | ------------------------------ | ----------------------------------------------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------- |
+| Future                       | FUT     | `MES`, `/CL`, `NQ Mar26`       | Root to exchange table (CME, CBOT, NYMEX, COMEX), then all listed months from TWS, nearest unexpired by default                                                   | TWS contract details (MES 5, ES 50, NQ 20, MNQ 2, CL 1000, MCL 100) |
+| Futures option               | FOP     | `MES` + expiry + strike + C/P  | Option chain asked for against the chosen future's conId on its exchange; trading class picks quarterly, weekly or daily series (for example ES vs E1A, CL vs LO) | TWS chain data                                                      |
+| Stock option                 | OPT     | `AAPL` + expiry + strike + C/P | Underlying qualified on SMART; chain from SMART                                                                                                                   | 100, from TWS                                                       |
+| Stock or ETF                 | STK     | `AAPL`, `SPY`                  | Qualified on SMART, USD                                                                                                                                           | 1                                                                   |
+| Index (for reference quotes) | IND     | `SPX`, `VIX`                   | Qualified on CBOE                                                                                                                                                 | n/a                                                                 |
 
 Contract months are accepted as `202603`, `2026-03`, `Mar26`, `H6`, `MESH6` or `front`. A root missing from the exchange table still works if the call passes `exchange`; adding it to the table is a one-line change. Common aliases map to IB roots (6E to EUR, 6J to JPY).
 
@@ -30,18 +30,18 @@ Contract months are accepted as `202603`, `2026-03`, `Mar26`, `H6`, `MESH6` or `
 
 Ten tools, all read-only. Where a tool does the same job as one in the hosted IBKR connector, it uses IBKR's name; the rest follow the same `get_` style. Each returns structured JSON that Claude can quote, chart or pass to NextGenVol.
 
-| Tool | Same name in IBKR connector | Inputs | Returns |
-| --- | --- | --- | --- |
-| `get_connection_status` | no | none | TWS host and port, connected or not, account ids, market data mode (live or delayed) |
-| `get_account_summary` | yes | account (optional) | Net liquidation, initial and maintenance margin, excess liquidity, available funds, buying power, realized and unrealized P&L |
-| `get_account_balances` | yes | account (optional) | Cash by currency, settled cash, accrued interest |
-| `search_contracts` | yes | symbol, sec_type, exchange (optional) | Matching contracts; for a futures root, every listed month with local symbol (MESH6), contract month, last trade date, multiplier, conId |
-| `get_price_snapshot` | yes | symbol, sec_type, month (futures) | Bid, ask, mid, last, close, change, volume, and whether the data is live or delayed |
-| `get_price_history` | yes | symbol, month, IBKR's step, period or step_count, outside_rth, security_type and exchange, what (trades, midpoint, IV) | OHLCV bars, or the option IV history for the underlying |
-| `get_account_positions` | yes | symbol (optional) | Every position: quantity, average cost, market price and value, unrealized P&L, per-contract Greeks and position Greeks |
-| `get_option_chain` | no | symbol, month (futures), trading_class, max_expiries, strikes_around_atm | Expirations grouped by trading class with days to expiry, strikes centred on the underlying price, multiplier |
-| `get_option_quotes` | no | symbol, expiry, strikes, right (C, P or both), month, trading_class | Per contract: bid, ask, mid, last, IV, delta, gamma, theta, vega, underlying price |
-| `get_portfolio_risk` | no | none | Net delta, gamma, theta and vega per underlying and in total, in contracts and in dollars |
+| Tool                    | Same name in IBKR connector | Inputs                                                                                                                 | Returns                                                                                                                                  |
+| ----------------------- | --------------------------- | ---------------------------------------------------------------------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------- |
+| `get_connection_status` | no                          | none                                                                                                                   | TWS host and port, connected or not, account ids, market data mode (live or delayed)                                                     |
+| `get_account_summary`   | yes                         | account (optional)                                                                                                     | Net liquidation, initial and maintenance margin, excess liquidity, available funds, buying power, realized and unrealized P&L            |
+| `get_account_balances`  | yes                         | account (optional)                                                                                                     | Cash by currency, settled cash, accrued interest                                                                                         |
+| `search_contracts`      | yes                         | symbol, sec_type, exchange (optional)                                                                                  | Matching contracts; for a futures root, every listed month with local symbol (MESH6), contract month, last trade date, multiplier, conId |
+| `get_price_snapshot`    | yes                         | symbol, sec_type, month (futures)                                                                                      | Bid, ask, mid, last, close, change, volume, and whether the data is live or delayed                                                      |
+| `get_price_history`     | yes                         | symbol, month, IBKR's step, period or step_count, outside_rth, security_type and exchange, what (trades, midpoint, IV) | OHLCV bars, or the option IV history for the underlying                                                                                  |
+| `get_account_positions` | yes                         | symbol (optional)                                                                                                      | Every position: quantity, average cost, market price and value, unrealized P&L, per-contract Greeks and position Greeks                  |
+| `get_option_chain`      | no                          | symbol, month (futures), trading_class, max_expiries, strikes_around_atm                                               | Expirations grouped by trading class with days to expiry, strikes centred on the underlying price, multiplier                            |
+| `get_option_quotes`     | no                          | symbol, expiry, strikes, right (C, P or both), month, trading_class                                                    | Per contract: bid, ask, mid, last, IV, delta, gamma, theta, vega, underlying price                                                       |
+| `get_portfolio_risk`    | no                          | none                                                                                                                   | Net delta, gamma, theta and vega per underlying and in total, in contracts and in dollars                                                |
 
 IBKR's other four tools (`get_portfolio_allocation`, `get_orders`, `get_trades`, `get_order_instructions`) are not in v1. If both servers are on at once, Claude keeps them apart by server name, so matching tool names don't clash.
 
@@ -82,15 +82,15 @@ Other rules:
 
 Python 3.11+, [ib_async](https://github.com/ib-api-reloaded/ib_async) for the TWS socket, the official MCP Python SDK for the server, managed with `uv`. Each file owns one concern, so most changes touch one file.
 
-| File | Owns | Typical change |
-| --- | --- | --- |
-| `config.py` | Host, port, client id, market data mode, timeouts, all from environment variables | Switch to paper (7497) or IB Gateway |
-| `connection.py` | One shared connection, auto-reconnect, the read-only lock | Rarely touched |
-| `contracts.py` | Futures exchange table, month parsing, resolving futures, stocks and option contracts | Add a futures root or alias |
-| `marketdata.py` | Snapshot quotes and turning a TWS ticker into clean JSON | Add a field, such as open interest |
-| `greeks.py` | Local Black-76 and Black-Scholes fallback, position and portfolio totals | Change how risk is grouped |
-| `server.py` | Tool definitions: thin wrappers that call the modules above | Add or rename a tool |
-| `tests/` | A fake TWS with canned MES, CL and AAPL data, so tests run without TWS open | Add a case for a new tool |
+| File            | Owns                                                                                  | Typical change                       |
+| --------------- | ------------------------------------------------------------------------------------- | ------------------------------------ |
+| `config.py`     | Host, port, client id, market data mode, timeouts, all from environment variables     | Switch to paper (7497) or IB Gateway |
+| `connection.py` | One shared connection, auto-reconnect, the read-only lock                             | Rarely touched                       |
+| `contracts.py`  | Futures exchange table, month parsing, resolving futures, stocks and option contracts | Add a futures root or alias          |
+| `marketdata.py` | Snapshot quotes and turning a TWS ticker into clean JSON                              | Add a field, such as open interest   |
+| `greeks.py`     | Local Black-76 and Black-Scholes fallback, position and portfolio totals              | Change how risk is grouped           |
+| `server.py`     | Tool definitions: thin wrappers that call the modules above                           | Add or rename a tool                 |
+| `tests/`        | A fake TWS with canned MES, CL and AAPL data, so tests run without TWS open           | Add a case for a new tool            |
 
 Iteration loop: edit a file, run `uv run pytest` (seconds, no TWS needed), then reconnect the server in Claude (`/mcp` in Claude Code, or restart Claude Desktop) and try it against TWS. A new tool is one decorated function in `server.py`.
 

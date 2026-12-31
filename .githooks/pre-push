@@ -1,0 +1,9 @@
+#!/bin/sh
+set -e
+
+if command -v mise >/dev/null 2>&1; then
+  mise exec -- task lint-all
+  mise exec -- task security
+else
+  echo "warning: mise is not on PATH, skipping 'task lint-all' and 'task security' (CI still enforces them)" >&2
+fi
